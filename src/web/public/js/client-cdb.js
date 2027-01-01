@@ -24,8 +24,8 @@ class ClientCDBManager {
   /**
    * 为单张卡片生成完整的 .cdb 数据库二进制 Uint8Array
    */
-  async buildCdbBuffer(cardData, effectStrings = []) {
-    return this.buildMergedCdbBuffer([cardData]);
+  async buildCdbBuffer(cardData, effectStrings = cardData.effectStrings) {
+    return this.buildMergedCdbBuffer([{ ...cardData, effectStrings }]);
   }
 
   /**
@@ -70,10 +70,15 @@ class ClientCDBManager {
       if (!cardData) continue;
       const cardId = parseInt(cardData.id) || 100000001;
 
-      // 等级与灵摆刻度计算（如果是灵摆怪兽，高16位为刻度，低16位为等级）
-      let levelCode = parseInt(cardData.level) || 0;
-      if (cardData.scale !== undefined && cardData.scale !== null) {
-        levelCode = ((parseInt(cardData.scale) & 0xFFFF) << 16) | (levelCode & 0xFFFF);
+      const monster = !!(cardData.type & 1);
+      const link = !!(cardData.type & 0x4000000);
+      const arrows = [0, 0x80, 0x100, 0x20, 0x04, 0x02, 0x01, 0x08, 0x40];
+      const markers = cardData.linkArrows?.reduce((mask, id) => mask | arrows[id], 0)
+        ?? cardData.linkMarkers?.reduce((mask, bit) => mask | bit, 0) ?? cardData.def ?? 0;
+      let levelCode = monster ? Number(cardData.level) & 0xff : 0;
+      if (cardData.type & 0x1000000) {
+        const scale = Number(cardData.scale) & 0xff;
+        levelCode |= (scale << 24) | (scale << 16);
       }
 
       // 字段 setcode 计算：支持十六进制 0x... 与十进制整数
@@ -90,14 +95,14 @@ class ClientCDBManager {
         [
           cardId,
           3, // OCG + TCG
-          0, // alias
+          cardData.alias ?? 0,
           setcode,
           cardData.type || 33,
-          cardData.atk ?? 0,
-          cardData.def ?? 0,
+          monster ? cardData.atk ?? 0 : 0,
+          link ? markers : monster ? cardData.def ?? 0 : 0,
           levelCode,
-          cardData.race || 1,
-          cardData.attribute ?? 0,
+          monster ? cardData.race || 1 : 0,
+          monster ? cardData.attribute ?? 0 : 0,
           cardData.category ?? 0
         ]
       );
@@ -120,7 +125,10 @@ class ClientCDBManager {
       fullDesc = stripRuby(fullDesc);
 
       // 提取 str1 ~ str16
-      const effectList = cardData.effectStrings || [];
+      const effectList = [...(cardData.effectStrings || [])];
+      if ((cardData.type & 0x1000000) && cardData.pendulumEffect) {
+        effectList[15] ||= cardData.pendulumDescription || '灵摆效果';
+      }
       const strParams = [];
       for (let i = 0; i < 16; i++) {
         strParams.push(effectList[i] || '');

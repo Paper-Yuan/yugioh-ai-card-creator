@@ -84,6 +84,27 @@ export class AICardGenerator {
     return cards;
   }
 
+  /** 按卡名与效果文，从给定模块目录中挑选效果模块；返回项由调用方按目录白名单复核 */
+  async suggestEffects(input: {
+    cardName: string;
+    cardDesc: string;
+    catalog: Array<{ id: string; name: string; description: string }>;
+  }): Promise<any[]> {
+    const listing = input.catalog
+      .map(m => `- ${m.id}: ${m.name} — ${m.description}`)
+      .join('\n');
+
+    const content = await this.chat(
+      'You are a Yu-Gi-Oh! effect module selector. Pick module ids from the provided list only, never invent one. Return valid JSON only.',
+      `Card name: ${input.cardName}\nCard text:\n${input.cardDesc}\n\nAvailable modules:\n${listing}\n\n` +
+        'Return JSON shaped as {"effects":[{"moduleId":"<id>","reason":"<一句话理由>","parameters":{}}]}'
+    );
+
+    const parsed = this.extractJson(content);
+    const effects = Array.isArray(parsed?.effects) ? parsed.effects : [];
+    return effects.slice(0, 8);
+  }
+
   /** 按服务方选择接口：Anthropic 用原生 Messages API，其余走 OpenAI 兼容接口 */
   private async chat(system: string, user: string): Promise<string> {
     if (this.provider === 'anthropic') {

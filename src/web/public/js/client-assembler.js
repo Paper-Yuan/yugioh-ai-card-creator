@@ -305,14 +305,21 @@ class ClientScriptAssembler {
    */
   generateScript(cardData, effectSlots) {
     const code = cardData.id || 100000001;
-    const name = cardData.name || '未命名卡片';
+    const name = String(cardData.name || '未命名卡片').replace(/[\r\n]/g, ' ');
     const orderSymbols = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
 
     const lines = [];
     lines.push(`-- 游戏王官方 OCGCore 标准脚本`);
     lines.push(`-- 卡片密码: c${code}.lua`);
     lines.push(`-- 卡片名称: ${name}`);
-    lines.push(`local s,id,o=GetID()`);
+    lines.push(`local s,id,o=GetID()`, `o=o or (id<100000000 and 1 or 100)`);
+    if (effectSlots.some(slot => slot.action?.startsWith('choice_'))) {
+      lines.push(`local function choose(tp,a,b)
+  if not a[1] then return 2 end
+  if not b[1] then return 1 end
+  return Duel.SelectOption(tp,a[2],b[2])+1
+end`);
+    }
     lines.push(`function s.initial_effect(c)`);
 
     // 效果外文本与全局规则 (Rule Texts)
@@ -324,7 +331,7 @@ class ClientScriptAssembler {
     // 灵摆怪兽刻度手续支持
     if (cardData.type & 16777216) {
       lines.push(`  -- 灵摆刻度手续`);
-      lines.push(`  Pendulum.AddProcedure(c)`);
+      lines.push(`  if aux.EnablePendulumAttribute then aux.EnablePendulumAttribute(c) else Pendulum.AddProcedure(c) end`);
     }
 
     // 魔法 / 陷阱专属卡片发动放置或装备手续
@@ -342,34 +349,17 @@ class ClientScriptAssembler {
       lines.push(`  c:RegisterEffect(e0_act)`);
     } else if (isEquip) {
       lines.push(`  -- 装备魔法装备手续`);
-      lines.push(`  Auxiliary.AddEquipProcedure(c,0,aux.FilterBoolFunction(Card.IsFaceup))`);
+      lines.push(`  if aux.AddEquipSpellEffect then aux.AddEquipSpellEffect(c,true,true,Card.IsFaceup) else aux.AddEquipProcedure(c,0,Card.IsFaceup) end`);
     }
 
     const logicFunctions = [];
 
     // 灵摆专属效果 (LOCATION_PZONE)
-    if ((cardData.type & 16777216) && cardData.pendulumEffect) {
-      const penEff = cardData.pendulumEffect;
-      lines.push(`  -- 灵摆专属效果 (摆区适用)`);
-      lines.push(`  local ep=Effect.CreateEffect(c)`);
-      lines.push(`  ep:SetDescription(aux.Stringid(id,15))`);
-      lines.push(`  ep:SetType(EFFECT_TYPE_IGNITION)`);
-      lines.push(`  ep:SetRange(LOCATION_PZONE)`);
-      if (penEff.countLimit === 'hopt') {
-        const count = parseInt(penEff.countNumber) || 1;
-        lines.push(`  ep:SetCountLimit(${count},id+1000000)`);
-      } else if (penEff.countLimit === 'sopt') {
-        lines.push(`  ep:SetCountLimit(1)`);
-      }
-      if (penEff.cost === 'destroy_self') {
-        lines.push(`  ep:SetCost(s.pcost)`);
-        logicFunctions.push(`-- 灵摆效果 自爆代价\nfunction s.pcost(e,tp,eg,ep,ev,re,r,rp,chk)\n  if chk==0 then return e:GetHandler():IsDestructable() end\n  Duel.Destroy(e:GetHandler(),REASON_COST)\nend`);
-      }
-      lines.push(`  ep:SetOperation(s.pop)`);
-      logicFunctions.push(`-- 灵摆效果 效果处理\nfunction s.pop(e,tp,eg,ep,ev,re,r,rp)\n  -- 灵摆效果操作执行\nend`);
-      lines.push(`  c:RegisterEffect(ep)`);
+    if ((cardData.type & 16777216) && typeof cardData.pendulumEffect === 'object' && cardData.pendulumEffect) {
+      this.assemblePendulum(lines,logicFunctions,cardData.pendulumEffect,cardData);
     }
 
+    let stringIndex = 0;
     effectSlots.forEach((slot, index) => {
       const idx = index + 1;
       const sym = orderSymbols[index] || `(${idx})`;
@@ -383,8 +373,9 @@ class ClientScriptAssembler {
       } else if (effectType === 'procedure') {
         this.assembleProcedureEffect(lines, logicFunctions, slot, idx, sym);
       } else {
-        this.assembleActivatedEffect(lines, logicFunctions, slot, idx, sym, index, cardData);
+        this.assembleActivatedEffect(lines, logicFunctions, slot, idx, sym, index, cardData, stringIndex);
       }
+      stringIndex += slot.action?.startsWith('choice_') ? 3 : 1;
     });
 
     lines.push(`end`);
@@ -404,6 +395,33 @@ class ClientScriptAssembler {
    * 各条款的写法对齐 ProjectIgnis/CardScripts 官方脚本语料库的既有惯用法，
    * 详见 scripts/mine-rule-texts.js 的统计结果。
    */
+  assemblePendulum(lines,logic,pen,card) {
+    const slot = { ...pen, pendulum:true, timing:'ignition_omit', effectType:'ignition' };
+    if (pen.cost === 'release_one') Object.assign(slot,{cost:'release_monster_n',costCount:1});
+    if (pen.action === 'search_deck') slot.filterType='monster';
+    if (pen.action === 'destroy_target') {
+      const monster = ['target_oppo_monster','target_self_monster'].includes(pen.target);
+      Object.assign(slot,{action:'fx_destroy',fxMode:!pen.target||pen.target==='none'?'resolve':'target',
+        fxZone:monster?'monster':'field',fxSide:monster?(pen.target==='target_self_monster'?'self':'opponent'):'both'});
+    }
+    const quick = pen.timing==='free';
+    const attack = pen.timing==='direct_atk';
+    lines.push('  local ep=Effect.CreateEffect(c)','  ep:SetDescription(aux.Stringid(id,15))',
+      `  ep:SetType(${attack?'EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O':quick?'EFFECT_TYPE_QUICK_O':'EFFECT_TYPE_IGNITION'})`,
+      '  ep:SetRange(LOCATION_PZONE)',`  ep:SetCategory(${this.getCategoryCode(slot.action,slot)})`);
+    if (attack) lines.push('  ep:SetCode(EVENT_ATTACK_ANNOUNCE)',
+      '  ep:SetCondition(function(e,tp) return Duel.GetAttacker():IsControler(1-tp) and not Duel.GetAttackTarget() end)');
+    if (quick) lines.push('  ep:SetCode(EVENT_FREE_CHAIN)');
+    if (pen.timing==='other_pzone') lines.push('  ep:SetCondition(function(e,tp) return Duel.GetFieldGroupCount(tp,LOCATION_PZONE,0)>1 end)');
+    if (window.EffectRecipes?.config(slot)?.target) lines.push('  ep:SetProperty(EFFECT_FLAG_CARD_TARGET)');
+    const count=Math.max(1,parseInt(pen.countNumber)||1);
+    if (pen.countLimit==='hopt') lines.push(`  ep:SetCountLimit(${count},id+5*o)`);
+    if (pen.countLimit==='sopt') lines.push(`  ep:SetCountLimit(${count})`);
+    if (slot.cost && slot.cost!=='none') lines.push('  ep:SetCost(s.costp)');
+    lines.push('  ep:SetTarget(s.tgp)','  ep:SetOperation(s.opp)','  c:RegisterEffect(ep)');
+    logic.push(this.generateActivatedLogic('p',slot,'Ｐ',card,15));
+  }
+
   assembleRuleTexts(lines, cardData) {
     const r = cardData.ruleTexts || {};
     const type = cardData.type || 0;
@@ -677,19 +695,19 @@ class ClientScriptAssembler {
     if (procType === 'fusion') {
       const n = parseInt(r.procMaterialCount) || 2;
       lines.push(`  -- 召唤方式手续: 融合召唤 (需 ${n} 只素材)`);
-      lines.push(`  Fusion.AddProcMixN(c,true,true,${matFilter},${n})`);
+      lines.push(`  c:EnableReviveLimit()\n  if aux.AddFusionProcFunRep then aux.AddFusionProcFunRep(c,${matFilter},${n},true) else Fusion.AddProcMixN(c,true,true,${matFilter},${n}) end`);
     } else if (procType === 'synchro') {
       lines.push(`  -- 召唤方式手续: 同调召唤 (调整 + 非调整)`);
-      lines.push(`  Synchro.AddProcedure(c,nil,1,1,Synchro.NonTuner(nil),1,99)`);
+      lines.push(`  c:EnableReviveLimit()\n  if aux.AddSynchroProcedure then aux.AddSynchroProcedure(c,nil,aux.NonTuner(nil),1,99) else Synchro.AddProcedure(c,nil,1,1,Synchro.NonTuner(nil),1,99) end`);
     } else if (procType === 'xyz') {
       lines.push(`  -- 召唤方式手续: 超量召唤 (阶级 ${level} · ${count} 只素材)`);
-      lines.push(`  Xyz.AddProcedure(c,nil,${level},${count})`);
+      lines.push(`  c:EnableReviveLimit()\n  if aux.AddXyzProcedure then aux.AddXyzProcedure(c,nil,${level},${count}) else Xyz.AddProcedure(c,nil,${level},${count}) end`);
     } else if (procType === 'link') {
       lines.push(`  -- 召唤方式手续: 连接召唤 (需 ${count} 只素材)`);
-      lines.push(`  Link.AddProcedure(c,${matFilter},${count},${count})`);
+      lines.push(`  c:EnableReviveLimit()\n  if aux.AddLinkProcedure then aux.AddLinkProcedure(c,${matFilter},${count},${count}) else Link.AddProcedure(c,${matFilter},${count},${count}) end`);
     } else if (procType === 'ritual') {
       lines.push(`  -- 召唤方式手续: 仪式召唤 (仪式魔法与素材均不设限，可按需补填 filter/matfilter)`);
-      lines.push(`  Ritual.AddProcGreater({handler=c,matfilter=${matFilter}})`);
+      lines.push(`  c:EnableReviveLimit()`);
     }
   }
 
@@ -709,7 +727,16 @@ class ClientScriptAssembler {
     lines.push(`  e${idx}:SetProperty(EFFECT_FLAG_SINGLE_RANGE)`);
     lines.push(`  e${idx}:SetRange(${range})`);
 
-    if (subType === 'immune_all') {
+    if (slot.timing === 'continuous_summoned_faceup') {
+      const kind = ['fusion','synchro','xyz','link','ritual','pendulum'].includes(slot.summonTypeParam) ? slot.summonTypeParam : 'fusion';
+      lines.push(`  e${idx}:SetCondition(function(e) return e:GetHandler():IsSummonType(SUMMON_TYPE_${kind.toUpperCase()}) end)`);
+    }
+    const passive = window.EffectRecipes?.passives[subType];
+    if (passive) {
+      lines.push(`  e${idx}:SetCode(EFFECT_${passive[0]})`);
+      if (passive[3]) lines.push(`  e${idx}:SetValue(${passive[3]})`);
+      lines.push(`  c:RegisterEffect(e${idx})`);
+    } else if (subType === 'immune_all') {
       lines.push(`  e${idx}:SetCode(EFFECT_IMMUNE_EFFECT)`);
       lines.push(`  e${idx}:SetValue(s.efilter${idx})`);
       lines.push(`  c:RegisterEffect(e${idx})`);
@@ -792,7 +819,7 @@ class ClientScriptAssembler {
   /**
    * 3. 发动式效果装配 (Trigger, Quick, Ignition)
    */
-  assembleActivatedEffect(lines, logicFunctions, slot, idx, sym, slotIndex, cardData) {
+  assembleActivatedEffect(lines, logicFunctions, slot, idx, sym, slotIndex, cardData, stringIndex) {
     const timing = slot.timing || (slot.effectType === 'trigger' ? (slot.event || 'summon_both') : (slot.effectType === 'quick' ? (slot.quickTiming || 'quick_free') : 'ignition_omit'));
     let effectType = slot.effectType;
     if (!effectType) {
@@ -804,14 +831,15 @@ class ClientScriptAssembler {
     const isWhen = slot.timingMode === 'when';
 
     lines.push(`  local e${idx}=Effect.CreateEffect(c)`);
-    lines.push(`  e${idx}:SetDescription(aux.Stringid(id,${slotIndex}))`);
+    lines.push(`  e${idx}:SetDescription(aux.Stringid(id,${stringIndex}))`);
     lines.push(`  e${idx}:SetCategory(${this.getCategoryCode(action, slot)})`);
 
+    const event = window.EffectRecipes?.events[timing];
     const properties = [];
-    if (effectType === 'trigger' && !isWhen) {
+    if (event && !event[3] && !isWhen || !event && effectType === 'trigger' && !isWhen) {
       properties.push('EFFECT_FLAG_DELAY');
     }
-    if (this.isTargetingAction(action, slot.target)) {
+    if (window.EffectRecipes?.config(slot)?.target ?? this.isTargetingAction(action, slot.target)) {
       properties.push('EFFECT_FLAG_CARD_TARGET');
     }
 
@@ -824,7 +852,15 @@ class ClientScriptAssembler {
     const isQuickPlay = cardData && ((cardData.type & 65536) || (isSpell && (cardData.type & 1048576)));
 
     // 类型与事件映射
-    if ((isSpell || isTrap) && !isContinuous && !isField && !isEquip && slotIndex === 0) {
+    if (event) {
+      lines.push(`  e${idx}:SetType(${event[3]?'EFFECT_TYPE_FIELD':'EFFECT_TYPE_SINGLE'}+EFFECT_TYPE_TRIGGER_O)`,
+        `  e${idx}:SetCode(${event[0]})`);
+      if (event[3]) {
+        lines.push(`  e${idx}:SetRange(${isField?'LOCATION_FZONE':isSpell||isTrap?'LOCATION_SZONE':'LOCATION_MZONE'})`,
+          `  e${idx}:SetCondition(function(e,tp) return Duel.GetTurnPlayer()==${timing==='opponent_end'?'1-tp':'tp'} end)`);
+        if (!['hopt','duel','sopt'].includes(slot.countLimit)) lines.push(`  e${idx}:SetCountLimit(1)`);
+      }
+    } else if ((isSpell || isTrap) && !isContinuous && !isField && !isEquip && slotIndex === 0) {
       // 通常魔法/速攻魔法/仪式魔法/通常陷阱/反击陷阱 主发动效果
       lines.push(`  e${idx}:SetType(EFFECT_TYPE_ACTIVATE)`);
       if (isCounter || timing === 'quick_chain' || slot.quickTiming === 'quick_chain') {
@@ -852,7 +888,9 @@ class ClientScriptAssembler {
         lines.push(`  e${idx}:SetHintTiming(0,TIMINGS_CHECK_MONSTER+TIMING_END_PHASE)`);
       }
     } else if (isEquip) {
-      lines.push(`  e${idx}:SetType(EFFECT_TYPE_EQUIP)`);
+      lines.push(`  e${idx}:SetType(EFFECT_TYPE_IGNITION)`,`  e${idx}:SetRange(LOCATION_SZONE)`);
+    } else if (action === 'special_summon_self' && !slot.pendulum) {
+      lines.push(`  e${idx}:SetType(EFFECT_TYPE_IGNITION)`,`  e${idx}:SetRange(LOCATION_HAND)`);
     } else if (slot.range === 'grave') {
       const typeStr = effectType === 'quick' ? 'EFFECT_TYPE_QUICK_O' : effectType === 'trigger' ? 'EFFECT_TYPE_TRIGGER_O' : 'EFFECT_TYPE_IGNITION';
       lines.push(`  e${idx}:SetType(${typeStr})`);
@@ -879,7 +917,7 @@ class ClientScriptAssembler {
           lines.push(`  e${idx}:SetCode(EVENT_REMOVE)`);
         } else if (timing === 'battle_destroy_oppo' || timing === 'battle_destroy') {
           lines.push(`  e${idx}:SetCode(EVENT_BATTLE_DESTROYING)`);
-        } else if (timing === 'summon_ns') {
+        } else if (timing === 'summon_ns' || timing === 'summon_both' || timing === 'summon_success') {
           lines.push(`  e${idx}:SetCode(EVENT_SUMMON_SUCCESS)`);
         } else if (timing === 'summon_ss' || timing.startsWith('summon_')) {
           lines.push(`  e${idx}:SetCode(EVENT_SPSUMMON_SUCCESS)`);
@@ -945,7 +983,7 @@ class ClientScriptAssembler {
     }
 
     // 生成对应的 Con, Cost, Tg, Op 函数
-    logicFunctions.push(this.generateActivatedLogic(idx, slot, sym, cardData));
+    logicFunctions.push(this.generateActivatedLogic(idx, slot, sym, cardData, stringIndex));
   }
 
   isTargetingAction(action, target) {
@@ -1242,7 +1280,7 @@ class ClientScriptAssembler {
     return map[s.action || 'search_deck'] || (isJa ? '効果を適用する。' : '进行效果处理。');
   }
 
-  generateActivatedLogic(idx, slot, sym, cardData) {
+  generateActivatedLogic(idx, slot, sym, cardData, stringIndex) {
     const parts = [];
     const actionFilter = this.buildActionFilter(idx, slot, slot.action || 'destroy_target');
     if (actionFilter) parts.push(...actionFilter.lines);
@@ -1332,7 +1370,10 @@ class ClientScriptAssembler {
       parts.push(`-- 效果${sym} 发动代价`);
       parts.push(`function s.cost${idx}(e,tp,eg,ep,ev,re,r,rp,chk)`);
 
-      if (slot.cost === 'discard_self') {
+      if (slot.cost === 'destroy_self') {
+        parts.push('  if chk==0 then return e:GetHandler():IsDestructable() end',
+          '  Duel.Destroy(e:GetHandler(),REASON_COST)');
+      } else if (slot.cost === 'discard_self') {
         parts.push(`  if chk==0 then return e:GetHandler():IsDiscardable() end`);
         parts.push(`  Duel.SendtoGrave(e:GetHandler(),REASON_COST+REASON_DISCARD)`);
       } else if (slot.cost === 'release_self') {
@@ -1391,6 +1432,39 @@ class ClientScriptAssembler {
       parts.push(`end`);
     }
 
+    if (window.EffectRecipes?.config(slot)) {
+      parts.push(...EffectRecipes.logic(idx,slot));
+    } else {
+      this.appendLegacyOperation(parts,idx,slot,sym,action,fref,stringIndex);
+    }
+
+    // 那之后的后续动作处理
+    if (slot.followup && slot.followup !== 'none') {
+      parts.push(`  -- 那之后的动作处理`);
+      parts.push(`  Duel.BreakEffect()`);
+      if (slot.followup === 'draw_one') {
+        parts.push(`  Duel.Draw(tp,1,REASON_EFFECT)`);
+      } else if (slot.followup === 'destroy_oppo') {
+        parts.push('  local bg=Duel.SelectMatchingCard(tp,Card.IsDestructable,tp,0,LOCATION_ONFIELD,1,1,nil)',
+          '  if #bg>0 then Duel.Destroy(bg,REASON_EFFECT) end');
+      } else if (slot.followup === 'banish_oppo') {
+        parts.push(`  local bg=Duel.SelectMatchingCard(tp,Card.IsAbleToRemove,tp,0,LOCATION_ONFIELD,1,1,nil)`);
+        parts.push(`  if #bg>0 then Duel.Remove(bg,POS_FACEUP,REASON_EFFECT) end`);
+      } else if (slot.followup === 'send_oppo_gy') {
+        parts.push(`  local bg=Duel.SelectMatchingCard(tp,aux.TRUE,tp,0,LOCATION_ONFIELD,1,1,nil)`);
+        parts.push(`  if #bg>0 then Duel.SendtoGrave(bg,REASON_EFFECT) end`);
+      } else if (slot.followup === 'damage_self') {
+        parts.push(`  Duel.Damage(tp,1000,REASON_EFFECT)`);
+      } else if (slot.followup === 'destroy_self') {
+        parts.push(`  if e:GetHandler():IsRelateToEffect(e) then Duel.Destroy(e:GetHandler(),REASON_EFFECT) end`);
+      }
+    }
+    parts.push(`end`);
+
+    return parts.join('\n');
+  }
+
+  appendLegacyOperation(parts,idx,slot,sym,action,fref,stringIndex) {
     // 3. Target
     parts.push(`-- 效果${sym} 发动检查与取对象`);
     parts.push(`function s.tg${idx}(e,tp,eg,ep,ev,re,r,rp,chk,chkc)`);
@@ -1472,9 +1546,6 @@ class ClientScriptAssembler {
       parts.push(`  if chk==0 then return Duel.IsExistingMatchingCard(aux.TRUE,tp,LOCATION_ONFIELD,0,1,nil) end`);
       parts.push(`  local g=Duel.GetMatchingGroup(aux.TRUE,tp,LOCATION_ONFIELD,0,nil)`);
       parts.push(`  Duel.SetOperationInfo(0,CATEGORY_DESTROY,g,#g,0,0)`);
-    } else if (action === 'negate_punish') {
-      parts.push(`  Duel.SetOperationInfo(0,CATEGORY_DESTROY,eg,1,0,0)`);
-      parts.push(`  Duel.SetOperationInfo(0,CATEGORY_DRAW,nil,0,PLAYER_ALL,1)`);
     } else if (action === 'special_summon_hand') {
       parts.push(`  if chk==0 then return Duel.GetLocationCount(tp,LOCATION_MZONE)>0`);
       parts.push(`    and Duel.IsExistingMatchingCard(Card.IsCanBeSpecialSummoned,tp,LOCATION_HAND,0,1,nil,e,0,tp,false,false) end`);
@@ -1494,7 +1565,7 @@ class ClientScriptAssembler {
       parts.push(`  local b1=${bA.feasible}`);
       parts.push(`  local b2=${bB.feasible}`);
       parts.push(`  if chk==0 then return b1 or b2 end`);
-      parts.push(`  local op=Duel.SelectEffect(tp,{b1,aux.Stringid(id,1)},{b2,aux.Stringid(id,2)})`);
+      parts.push(`  local op=choose(tp,{b1,aux.Stringid(id,${stringIndex+1})},{b2,aux.Stringid(id,${stringIndex+2})})`);
       parts.push(`  e:SetLabel(op)`);
       parts.push(`  if op==1 then`);
       parts.push(`    e:SetCategory(${bA.category})`);
@@ -1518,7 +1589,7 @@ class ClientScriptAssembler {
       parts.push(`    and Duel.IsExistingMatchingCard(${f},tp,LOCATION_DECK,0,1,nil${ex}) end`);
       parts.push(`  Duel.SetOperationInfo(0,CATEGORY_SPECIAL_SUMMON,nil,1,tp,LOCATION_DECK)`);
     } else if (action === 'negate_punish') {
-      parts.push(`  if chkc then return chkc:IsOnField() end`);
+      parts.push(`  if chkc then return chkc:IsOnField() and chkc:IsControler(1-tp) end`);
       parts.push(`  if chk==0 then return Duel.IsExistingTarget(aux.TRUE,tp,0,LOCATION_ONFIELD,1,nil) end`);
       parts.push(`  Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_DESTROY)`);
       parts.push(`  local g=Duel.SelectTarget(tp,aux.TRUE,tp,0,LOCATION_ONFIELD,1,1,nil)`);
@@ -1538,7 +1609,7 @@ class ClientScriptAssembler {
       parts.push(`  local b1=Duel.IsExistingMatchingCard(Card.IsAbleToHand,tp,LOCATION_DECK,0,1,nil)`);
       parts.push(`  local b2=Duel.IsExistingMatchingCard(Card.IsAbleToGrave,tp,LOCATION_DECK,0,1,nil)`);
       parts.push(`  if chk==0 then return b1 or b2 end`);
-      parts.push(`  local op=Duel.SelectEffect(tp,{b1,aux.Stringid(id,1)},{b2,aux.Stringid(id,2)})`);
+      parts.push(`  local op=choose(tp,{b1,aux.Stringid(id,${stringIndex+1})},{b2,aux.Stringid(id,${stringIndex+2})})`);
       parts.push(`  e:SetLabel(op)`);
       parts.push(`  if op==1 then`);
       parts.push(`    e:SetCategory(CATEGORY_TOHAND+CATEGORY_SEARCH)`);
@@ -1551,7 +1622,7 @@ class ClientScriptAssembler {
       parts.push(`  local b1=Duel.GetLocationCount(tp,LOCATION_MZONE)>0 and Duel.IsExistingMatchingCard(aux.TRUE,tp,LOCATION_DECK,0,1,nil,e,tp)`);
       parts.push(`  local b2=Duel.IsExistingMatchingCard(Card.IsAbleToHand,tp,LOCATION_DECK,0,1,nil)`);
       parts.push(`  if chk==0 then return b1 or b2 end`);
-      parts.push(`  local op=Duel.SelectEffect(tp,{b1,aux.Stringid(id,1)},{b2,aux.Stringid(id,2)})`);
+      parts.push(`  local op=choose(tp,{b1,aux.Stringid(id,${stringIndex+1})},{b2,aux.Stringid(id,${stringIndex+2})})`);
       parts.push(`  e:SetLabel(op)`);
       parts.push(`  if op==1 then`);
       parts.push(`    e:SetCategory(CATEGORY_SPECIAL_SUMMON)`);
@@ -1564,7 +1635,7 @@ class ClientScriptAssembler {
       parts.push(`  local b1=Duel.IsExistingMatchingCard(aux.TRUE,tp,0,LOCATION_ONFIELD,1,nil)`);
       parts.push(`  local b2=Duel.IsExistingMatchingCard(Card.IsAbleToRemove,tp,0,LOCATION_ONFIELD,1,nil)`);
       parts.push(`  if chk==0 then return b1 or b2 end`);
-      parts.push(`  local op=Duel.SelectEffect(tp,{b1,aux.Stringid(id,1)},{b2,aux.Stringid(id,2)})`);
+      parts.push(`  local op=choose(tp,{b1,aux.Stringid(id,${stringIndex+1})},{b2,aux.Stringid(id,${stringIndex+2})})`);
       parts.push(`  e:SetLabel(op)`);
       parts.push(`  if op==1 then`);
       parts.push(`    e:SetCategory(CATEGORY_DESTROY)`);
@@ -1577,7 +1648,7 @@ class ClientScriptAssembler {
       parts.push(`  local b1=Duel.IsPlayerCanDraw(tp,2)`);
       parts.push(`  local b2=true`);
       parts.push(`  if chk==0 then return b1 or b2 end`);
-      parts.push(`  local op=Duel.SelectEffect(tp,{b1,aux.Stringid(id,1)},{b2,aux.Stringid(id,2)})`);
+      parts.push(`  local op=choose(tp,{b1,aux.Stringid(id,${stringIndex+1})},{b2,aux.Stringid(id,${stringIndex+2})})`);
       parts.push(`  e:SetLabel(op)`);
       parts.push(`  if op==1 then`);
       parts.push(`    e:SetCategory(CATEGORY_DRAW)`);
@@ -1676,7 +1747,7 @@ class ClientScriptAssembler {
       parts.push(`  local b=Duel.IsExistingMatchingCard(Card.IsDiscardable,${tgtName},LOCATION_HAND,0,${req},nil)`);
       parts.push(`  local op=0`);
       parts.push(`  if b then`);
-      parts.push(`    op=Duel.SelectEffect(${tgtName},{true,aux.Stringid(id,0)},{false,aux.Stringid(id,1)})`);
+      parts.push(`    op=Duel.SelectYesNo(${tgtName},aux.Stringid(id,${stringIndex})) and 1 or 2`);
       parts.push(`  end`);
       parts.push(`  Duel.BreakEffect()`);
       parts.push(`  if op==1 then`);
@@ -1792,31 +1863,11 @@ class ClientScriptAssembler {
       parts.push(`    Duel.Damage(1-tp,2000,REASON_EFFECT)`);
       parts.push(`  end`);
     }
-
-    // 那之后的后续动作处理
-    if (slot.followup && slot.followup !== 'none') {
-      parts.push(`  -- 那之后的动作处理`);
-      parts.push(`  Duel.BreakEffect()`);
-      if (slot.followup === 'draw_one') {
-        parts.push(`  Duel.Draw(tp,1,REASON_EFFECT)`);
-      } else if (slot.followup === 'banish_oppo') {
-        parts.push(`  local bg=Duel.SelectMatchingCard(tp,Card.IsAbleToRemove,tp,0,LOCATION_ONFIELD,1,1,nil)`);
-        parts.push(`  if #bg>0 then Duel.Remove(bg,POS_FACEUP,REASON_EFFECT) end`);
-      } else if (slot.followup === 'send_oppo_gy') {
-        parts.push(`  local bg=Duel.SelectMatchingCard(tp,aux.TRUE,tp,0,LOCATION_ONFIELD,1,1,nil)`);
-        parts.push(`  if #bg>0 then Duel.SendtoGrave(bg,REASON_EFFECT) end`);
-      } else if (slot.followup === 'damage_self') {
-        parts.push(`  Duel.Damage(tp,1000,REASON_EFFECT)`);
-      } else if (slot.followup === 'destroy_self') {
-        parts.push(`  if e:GetHandler():IsRelateToEffect(e) then Duel.Destroy(e:GetHandler(),REASON_EFFECT) end`);
-      }
-    }
-    parts.push(`end`);
-
-    return parts.join('\n');
   }
 
   getCategoryCode(action, slot) {
+    const recipe = window.EffectRecipes?.recipes.get(action);
+    if (recipe) return recipe.category ? 'CATEGORY_' + recipe.category : '0';
     switch (action) {
       case 'choice_search_or_dump': return 'CATEGORY_TOHAND+CATEGORY_SEARCH+CATEGORY_TOGRAVE';
       case 'choice_ss_or_search': return 'CATEGORY_SPECIAL_SUMMON+CATEGORY_TOHAND+CATEGORY_SEARCH';
@@ -1868,12 +1919,124 @@ class ClientScriptAssembler {
   }
 
   /**
+   * 将所选效果折算为 cards.cdb datas.category 的位掩码（YGOPro 卡组编辑器的效果筛选位）。
+   */
+  getCategoryMask(slots = []) {
+    const legacy = {
+      search_deck: 0x200,
+      special_summon_self: 0x40000,
+      special_summon_hand: 0x40000,
+      special_summon_deck: 0x40000,
+      revive_grave: 0x40000,
+      banish_target: 0x4,
+      to_hand_target: 0x10,
+      dump_deck: 0x88,
+      salvage_extra: 0x210,
+      wipe_oppo_monsters: 0x2,
+      wipe_oppo_spells: 0x1,
+      wipe_oppo_all: 0x3,
+      destroy_self_all: 0x3,
+      negate_and_destroy: 0x80000003,
+      negate_activation: 0x80000000,
+      negate_punish: 0x80000000,
+      draw_cards: 0x100,
+      burn_damage: 0x400000,
+      choice_search_or_dump: 0x288,
+      choice_ss_or_search: 0x40200,
+      choice_destroy_or_banish: 0x7,
+      choice_draw_or_burn: 0x400100,
+      choice_free: 0
+    };
+    const passive = {
+      direct_attack: 0x20000,
+      pierce: 0x4000,
+      extra_attack: 0x8000,
+      extra_monster_attack: 0x8000,
+      cannot_attack: 0x10000,
+      battle_protection: 0x10000,
+      fixed_position: 0x800,
+      no_fusion: 0x10000000,
+      no_synchro: 0x20000000,
+      no_xyz: 0x40000000
+    };
+    const recipeCat = {
+      DESTROY: 0x3,
+      REMOVE: 0x4,
+      TODECK: 0x20,
+      TOHAND: 0x10,
+      TOGRAVE: 0x8,
+      DECKDES: 0x80,
+      HANDES: 0x40,
+      DRAW: 0x100,
+      SPECIAL_SUMMON: 0x40000,
+      CONTROL: 0x1000,
+      POSITION: 0x800,
+      ATKCHANGE: 0x2000,
+      DEFCHANGE: 0x2000,
+      DAMAGE: 0x400000,
+      RECOVER: 0x800000
+    };
+    const branch = {
+      search_deck: 0x200,
+      special_summon_deck: 0x40000,
+      special_summon_hand: 0x40000,
+      revive_grave: 0x40000,
+      draw_cards: 0x100,
+      burn_damage: 0x400000,
+      gain_lp: 0x800000,
+      banish_target: 0x4,
+      to_hand_target: 0x10,
+      destroy_target: 0x3,
+      destroy_self_all: 0x3,
+      wipe_oppo_monsters: 0x2,
+      wipe_oppo_all: 0x3,
+      wipe_oppo_spells: 0x1,
+      dump_deck: 0x88
+    };
+    const monsterTypes = ['monster', 'effect', 'normal', 'tuner', 'fusion', 'synchro', 'xyz', 'pendulum', 'link'];
+    let mask = 0;
+    for (const slot of slots) {
+      if (!slot) continue;
+      const action = slot.action || 'destroy_target';
+      const cfg = window.EffectRecipes?.config(slot);
+      if (cfg) {
+        if (cfg.r.category === 'DESTROY') {
+          const hitsMonster = cfg.zone === 'monster' || monsterTypes.includes(cfg.type);
+          const hitsBack = cfg.zone === 'back' || cfg.type === 'spell' || cfg.type === 'trap';
+          if (hitsMonster || !hitsBack) mask |= 0x2;
+          if (hitsBack || !hitsMonster) mask |= 0x1;
+        } else if (recipeCat[cfg.r.category]) {
+          mask |= recipeCat[cfg.r.category];
+        }
+        if (action === 'fx_salvage') mask |= 0x400;
+        else if (action === 'fx_mill') mask |= 0x80;
+        else if (action === 'fx_discard') mask |= 0x40;
+        continue;
+      }
+      if (passive[action]) { mask |= passive[action]; continue; }
+      if (action === 'choice_free') {
+        for (const sub of [slot.choiceA, slot.choiceB]) {
+          mask |= branch[(sub && sub.action) || 'search_deck'] ?? 0x200;
+        }
+        continue;
+      }
+      mask |= legacy[action] ?? 0;
+    }
+    return mask >>> 0;
+  }
+
+  /**
    * 提取所有效果与分支选项的简要描述字符串数组，用于精准填充 CDB texts.str1..str16
    */
   getEffectStrings(slots, isJa = false) {
     const strings = [];
     slots.forEach((slot, index) => {
       const action = slot.action || 'destroy_target';
+      if (window.EffectRecipes?.config(slot)) {
+        const text = EffectRecipes.text(slot,isJa);
+        strings.push(text.target + text.action);
+        return;
+      }
       let mainDesc = '';
       if (action === 'choice_search_or_dump') {
         mainDesc = isJa ? '効果を選択して発動' : '选择效果发动';
@@ -1946,6 +2109,8 @@ class ClientScriptAssembler {
   }
 
   getContinuousText(sub, isJa = false) {
+    const passive = window.EffectRecipes?.passives[sub];
+    if (passive) return passive[isJa ? 2 : 1] + '。';
     if (isJa) {
       if (sub === 'immune_all') return '相手のカードの効果を受けない。';
       if (sub === 'atk_boost_1000') return 'このカードの攻撃力・守備力は１０００アップする。';
@@ -1982,6 +2147,11 @@ class ClientScriptAssembler {
   }
 
   getTimingClause(timing, slot, isWhen, isJa, hasTargetOrCost) {
+    const event = window.EffectRecipes?.events[timing];
+    if (event) {
+      const suffix = event[3] ? '' : isJa ? (isWhen?'時':'場合') : (isWhen?'时':'的场合');
+      return event[isJa?2:1]+suffix+(hasTargetOrCost?(isJa?'に、':'，'):(isJa?'に発動できる。':'才能发动。'));
+    }
     const whenZh = isWhen ? '时' : '的场合';
     const whenJa = isWhen ? '時' : '場合';
 
@@ -2396,14 +2566,15 @@ class ClientScriptAssembler {
 
     const timing = slot.timing || (slot.effectType === 'trigger' ? (slot.event || 'summon_both') : (slot.effectType === 'quick' ? (slot.quickTiming || 'quick_free') : 'ignition_omit'));
     const isWhen = slot.timingMode === 'when';
-    const hasTarget = (slot.target && slot.target !== 'none') || slot.action === 'negate_punish';
+    const recipe = window.EffectRecipes?.config(slot);
+    const hasTarget = recipe ? recipe.target : (slot.target && slot.target !== 'none') || slot.action === 'negate_punish';
     const hasCost = slot.cost && slot.cost !== 'none';
     const hasTargetOrCost = hasTarget || hasCost;
 
     const timingText = this.getTimingClause(timing, slot, isWhen, isJa, hasTargetOrCost);
     const costText = this.getCostClause(slot, hasTarget, isJa);
-    const targetText = this.getTargetClause(slot, isJa);
-    const actionText = this.getActionClause(slot, isJa);
+    const targetText = recipe ? EffectRecipes.text(slot,isJa).target : this.getTargetClause(slot, isJa);
+    const actionText = recipe ? EffectRecipes.text(slot,isJa).action : this.getActionClause(slot, isJa);
     const followupText = this.getFollowupClause(slot, isJa);
 
     const bodyParts = [soptText, timingText, costText, targetText, actionText].filter(Boolean).join('');
@@ -2529,6 +2700,7 @@ class ClientScriptAssembler {
    */
   generatePendulumText(slot, isJa = false) {
     if (!slot) return '';
+    if (slot.action!=='destroy_target' || slot.target==='none') slot={...slot,target:null};
     const countNum = parseInt(slot.countNumber) || 1;
     let limitText = '';
     if (slot.countLimit === 'hopt') {

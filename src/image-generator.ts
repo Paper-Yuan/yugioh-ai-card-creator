@@ -1,5 +1,6 @@
 import { createCanvas, loadImage, GlobalFonts, SKRSContext2D } from '@napi-rs/canvas';
 import { CardData, CardType, Attribute, CardImageOptions } from './types.js';
+import { sanitizePathComponent } from './input-guard.js';
 import { writeFile } from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -51,6 +52,13 @@ export class CardImageGenerator {
     options: CardImageOptions,
     outputPath: string
   ): Promise<string> {
+    const buffer = await this.renderCardImage(card, options);
+    await writeFile(outputPath, buffer);
+    return outputPath;
+  }
+
+  /** 只渲染不落盘，供 HTTP 响应直接消费，避免为一次导出创建临时文件 */
+  async renderCardImage(card: CardData, options: CardImageOptions): Promise<Buffer> {
     const canvas = createCanvas(this.CARD_WIDTH, this.CARD_HEIGHT);
     const ctx = canvas.getContext('2d');
 
@@ -59,7 +67,7 @@ export class CardImageGenerator {
       await this.drawCardFrame(ctx, card, options);
 
       // 绘制卡片图片
-      if (options.imageUrl || options.imagePath) {
+      if (options.imageData || options.imageUrl || options.imagePath) {
         await this.drawCardArtwork(ctx, card, options);
       } else {
         // 绘制默认占位符
@@ -81,15 +89,31 @@ export class CardImageGenerator {
 
       // 保存图片 - 优化：直接使用默认压缩
       const buffer = canvas.toBuffer('image/png');
-      await writeFile(outputPath, buffer);
 
       // 清理画布引用，帮助 GC
       ctx.clearRect(0, 0, this.CARD_WIDTH, this.CARD_HEIGHT);
 
-      return outputPath;
+      return buffer;
     } catch (error) {
       console.error('Card image generation failed:', error);
       throw error;
+    }
+  }
+
+  /**
+   * 把卡库里存的卡面快照（JPEG dataURL 解码结果）转成真正的 PNG，
+   * 避免 YGOPro 的 pics/{id}.png 里装着 JPEG 负载。
+   */
+  async transcodeToPng(source: Buffer): Promise<Buffer | null> {
+    try {
+      const image = await loadImage(source);
+      const canvas = createCanvas(image.width, image.height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return canvas.toBuffer('image/png');
+    } catch (error) {
+      console.error('Card face transcode failed:', error);
+      return null;
     }
   }
 
@@ -102,7 +126,7 @@ export class CardImageGenerator {
 
     for (const card of cards) {
       try {
-        const filename = `${card.id}_${this.sanitizeFilename(card.name)}.png`;
+        const filename = `${card.id}_${sanitizePathComponent(card.name)}.png`;
         const outputPath = path.join(outputDir, filename);
         await this.generateCardImage(card, options, outputPath);
         paths.push(outputPath);
@@ -141,10 +165,10 @@ export class CardImageGenerator {
     options: CardImageOptions
   ): Promise<void> {
     try {
-      const imagePath = options.imagePath || options.imageUrl;
-      if (!imagePath) return;
+      const source = options.imageData || options.imagePath || options.imageUrl;
+      if (!source) return;
 
-      const image = await loadImage(imagePath);
+      const image = await loadImage(source);
       
       // 卡图区域
       const artX = 30;
@@ -424,9 +448,5 @@ export class CardImageGenerator {
     if (card.type & CardType.PENDULUM) types.push('灵摆');
     
     return `[ ${types.join(' / ')} ]`;
-  }
-
-  private sanitizeFilename(name: string): string {
-    return name.replace(/[^a-z0-9\u4e00-\u9fa5]/gi, '_');
   }
 }

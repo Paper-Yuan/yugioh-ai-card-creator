@@ -36,7 +36,7 @@ const state = {
   currentWizardIndex: 0,
   wizardEffects: [
     {
-      timing: 'summon_success',
+      timing: 'summon_both',
       cost: 'none',
       costLp: 1000,
       target: 'none',
@@ -46,7 +46,7 @@ const state = {
       countNumber: 1
     },
     {
-      timing: 'ignition',
+      timing: 'ignition_omit',
       cost: 'none',
       costLp: 1000,
       target: 'target_oppo_card',
@@ -212,15 +212,27 @@ function readFormToState() {
   document.querySelectorAll('.cur-card-id').forEach(el => el.textContent = c.id);
 }
 
+let liveRenderPending = false;
+let liveRenderRunning = false;
+
 async function refreshLiveCard() {
   readFormToState();
-  if (window.mobileUIManager) {
-    window.mobileUIManager.updateStickyMiniCard();
-  }
-  const canvas = document.getElementById('liveCardCanvas');
-  if (canvas && state.renderer) {
-    await state.renderer.render(canvas, state.cardData, state.uploadedImageElement);
-    syncDrawerCanvas();
+  liveRenderPending = true;
+  if (liveRenderRunning) return;
+  liveRenderRunning = true;
+  try {
+    do {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      liveRenderPending = false;
+      window.mobileUIManager?.updateStickyMiniCard();
+      const canvas = document.getElementById('liveCardCanvas');
+      if (canvas && state.renderer) {
+        await state.renderer.render(canvas, structuredClone(state.cardData), state.uploadedImageElement);
+        if (!liveRenderPending) syncDrawerCanvas();
+      }
+    } while (liveRenderPending);
+  } finally {
+    liveRenderRunning = false;
   }
 }
 
@@ -865,7 +877,7 @@ function onPendulumFieldChanged(field, value) {
     state.pendulumEffect = {
       countLimit: 'hopt',
       countNumber: 1,
-      timing: 'ignition',
+      timing: 'ignition_omit',
       cost: 'destroy_self',
       costLp: 1000,
       target: 'none',
@@ -873,8 +885,17 @@ function onPendulumFieldChanged(field, value) {
       followup: 'none'
     };
   }
-  if (field !== 'init') {
-    state.pendulumEffect[field] = value;
+  if (field !== 'init') state.pendulumEffect[field] = value;
+  const pen = state.pendulumEffect;
+  const target = document.getElementById('penTarget');
+  if (target) {
+    target.disabled = pen.action !== 'destroy_target';
+    if (target.disabled) target.value = pen.target = 'none';
+  }
+  const destroy = document.querySelector('#penCost option[value="destroy_self"]');
+  if (destroy) destroy.disabled = pen.action === 'special_summon_self';
+  if (pen.action === 'special_summon_self' && pen.cost === 'destroy_self') {
+    document.getElementById('penCost').value = pen.cost = 'none';
   }
   syncPendulumToCard();
 }
@@ -953,7 +974,7 @@ function setTotalEffectsCount(count) {
 
   while (state.wizardEffects.length < count) {
     state.wizardEffects.push({
-      timing: 'ignition',
+      timing: 'ignition_omit',
       cost: 'none',
       costLp: 1000,
       target: 'target_oppo_card',
@@ -1101,6 +1122,11 @@ function renderWizardStep() {
   setVal('wizardCostFilterType', eff.costFilterType || '');
   setVal('wizardTarget', eff.target || 'none');
   setVal('wizardAction', eff.action || 'search_deck');
+  EffectRecipes.render(eff);
+  const passive = passiveActions.has(eff.action);
+  for (const id of ['wizardCost','wizardTarget','wizardFollowup']) {
+    document.getElementById(id).disabled = passive;
+  }
   setVal('wizardFollowup', eff.followup || 'none');
   setVal('wizardFilterArchetype', eff.filterArchetype || '');
   setVal('wizardFilterType', eff.filterType || '');
@@ -1182,7 +1208,7 @@ function updateWizardTimingVisibility(timingVal) {
     wrapContextual.style.display = (needSummonType || needMaterialName || needOppoMonsterCount) ? 'grid' : 'none';
   }
 
-  const isTriggerLike = timingVal.startsWith('summon_') || timingVal.startsWith('to_grave_') || 
+  const isTriggerLike = !!EffectRecipes.events[timingVal] || timingVal.startsWith('summon_') || timingVal.startsWith('to_grave_') || 
                         timingVal.startsWith('destroyed_') || timingVal.startsWith('banished_') || 
                         timingVal.startsWith('field_card_') || timingVal === 'battle_destroy_oppo' ||
                         timingVal === 'quick_chain';
@@ -1198,6 +1224,13 @@ function onWizardTimingChanged(val) {
   }
   const eff = state.wizardEffects[curIdx];
   eff.timing = val;
+  if (val.startsWith('continuous_') !== passiveActions.has(eff.action)) {
+    onWizardActionChanged(val.startsWith('continuous_') ? 'immune_all' : 'search_deck');
+    if (val.startsWith('continuous_')) return;
+    eff.timing = val;
+    document.getElementById('wizardTiming').value = val;
+  }
+  delete eff.quickTiming;
 
   // 自动推断并配置底层属性
   if (val.startsWith('continuous_')) {
@@ -1205,7 +1238,7 @@ function onWizardTimingChanged(val) {
   } else if (val.startsWith('quick_')) {
     eff.effectType = 'quick';
     eff.quickTiming = val;
-  } else if (val.startsWith('summon_') || val.startsWith('to_grave_') || val.startsWith('destroyed_') || val.startsWith('banished_') || val.startsWith('field_card_') || val === 'battle_destroy_oppo') {
+  } else if (EffectRecipes.events[val] || val.startsWith('summon_') || val.startsWith('to_grave_') || val.startsWith('destroyed_') || val.startsWith('banished_') || val.startsWith('field_card_') || val === 'battle_destroy_oppo') {
     eff.effectType = 'trigger';
     eff.event = val;
   } else {
@@ -1434,7 +1467,28 @@ function useCurrentCardArchetypeForChoiceFilter(branch) {
   onWizardFieldChanged(key, eff[key]);
 }
 
+const passiveActions = new Set([...Object.keys(EffectRecipes.passives),'immune_all','atk_boost','indestructable_battle','indestructable_effect','indestructable_both','cannot_target','lock_spsummon']);
+
 function onWizardActionChanged(val) {
+  const eff = state.wizardEffects[state.currentWizardIndex || 0];
+  if (!eff || !val) return;
+  if (eff.action !== val) {
+    for (const key of Object.keys(eff)) if (key.startsWith('fx')) delete eff[key];
+  }
+  eff.action = val;
+  if (passiveActions.has(val)) {
+    eff.subType = val === 'atk_boost' ? 'atk_boost_1000' : val;
+    eff.cost = eff.target = eff.followup = 'none';
+    onWizardTimingChanged(eff.timing?.startsWith('continuous_') ? eff.timing : 'continuous_faceup');
+  } else if (eff.effectType === 'continuous') {
+    delete eff.subType;
+    onWizardTimingChanged('ignition_omit');
+  } else if (['negate_activation','negate_and_destroy'].includes(val)) {
+    onWizardTimingChanged('quick_chain');
+  }
+  if (val === 'special_summon_self') onWizardTimingChanged('ignition_omit');
+  if (EffectRecipes.config(eff)) eff.target='none';
+  renderWizardStep();
   updateWizardActionParamsVisibility(val);
   onWizardFieldChanged('action', val);
 }
@@ -1486,6 +1540,7 @@ function useCurrentCardArchetypeForFilter() {
 }
 
 function onWizardFieldChanged(field, value) {
+  state.scriptMethod = 'visual';
   const curIdx = state.currentWizardIndex || 0;
   if (!state.wizardEffects[curIdx]) state.wizardEffects[curIdx] = {};
   state.wizardEffects[curIdx][field] = value;
@@ -1901,11 +1956,16 @@ function compileLuaPreview() {
   if (state.scriptMethod === 'visual') {
     code = state.assembler.generateScript(state.cardData, state.selectedEffects);
   } else if (state.scriptMethod === 'manual') {
-    code = document.getElementById('manualScriptArea').value || state.assembler.generateScript(state.cardData, []);
+    code = state.manualScript || document.getElementById('scriptEditor')?.value || state.assembler.generateScript(state.cardData, []);
   } else {
     code = state.manualScript || state.assembler.generateScript(state.cardData, state.selectedEffects);
   }
 
+  state.cardData.effectSlots = structuredClone(state.selectedEffects || []);
+  state.cardData.category = state.assembler.getCategoryMask(state.selectedEffects || []);
+  if (state.cardData.type & 16777216 && state.cardData.pendulumEffect) {
+    state.cardData.effectStrings[15] = state.cardData.pendulumDescription || '灵摆效果';
+  }
   state.generatedScript = code;
   const previewEl = document.getElementById('liveGeneratedLuaPreview');
   if (previewEl) previewEl.textContent = code;
@@ -2252,6 +2312,9 @@ function saveCurrentCardToLibrary() {
   const cardRecord = {
     ...state.cardData,
     scriptCode: state.generatedScript,
+    scriptMethod: state.scriptMethod,
+    effectConfig: structuredClone(state.effectConfig),
+    wizardEffects: structuredClone(state.wizardEffects),
     imageBase64: thumbUrl,
     createdAt: new Date().toISOString()
   };
@@ -2296,6 +2359,9 @@ function saveCurrentCardIntoSetSlot() {
   if (!currentSlot) return;
 
   Object.assign(currentSlot, JSON.parse(JSON.stringify(state.cardData)));
+  currentSlot.effectSlots = structuredClone(state.wizardEffects.slice(0, state.effectConfig.totalEffects));
+  currentSlot.effectStrings = state.assembler.getEffectStrings(currentSlot.effectSlots, currentSlot.language === 'ja');
+  currentSlot.category = state.assembler.getCategoryMask(currentSlot.effectSlots);
   currentSlot.effectConfig = JSON.parse(JSON.stringify(state.effectConfig));
   currentSlot.wizardEffects = JSON.parse(JSON.stringify(state.wizardEffects));
   currentSlot.currentWizardIndex = state.currentWizardIndex || 0;
@@ -2328,7 +2394,8 @@ function loadCardFromSetSlot(slot) {
 }
 
 function fillFormFromState() {
-  const c = state.cardData;
+  // 类型和向导的联动回调会写入当前表单，保留卡槽原值用于还原。
+  const c = structuredClone(state.cardData);
   const setEl = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.value = (val !== undefined && val !== null) ? val : '';
@@ -2347,7 +2414,7 @@ function fillFormFromState() {
   setEl('cardDef', c.def);
   setEl('cardDesc', c.description);
   setEl('cardTypeHeader', c.typeHeader || '');
-  setEl('pendulumScale', c.scale || 1);
+  setEl('pendulumScale', c.scale ?? 1);
 
   // 1. 切换大类 (怪兽/魔法/陷阱)
   const mainType = c.mainType || 'monster';
@@ -2470,6 +2537,13 @@ function fillFormFromState() {
   });
   renderEffectLimitsGrid();
   renderWizardStep();
+  setEl('cardType', c.type);
+  setEl('cardLevel', c.level);
+  setEl('cardDesc', c.description);
+  state.cardData.type = c.type;
+  state.cardData.description = c.description;
+  setEl('pendulumDesc', c.pendulumDescription || '');
+  state.cardData.pendulumDescription = c.pendulumDescription || '';
 }
 
 function renderCardSetBar() {
@@ -2548,7 +2622,7 @@ function switchToCardInSet(idx) {
   validateCardIdConflict();
 }
 
-function addNewCardToSet() {
+function addNewCardToSet(draft = null) {
   saveCurrentCardIntoSetSlot();
 
   const curArch = (state.cardData.archetype || '').trim();
@@ -2580,7 +2654,7 @@ function addNewCardToSet() {
     },
     wizardEffects: [
       {
-        timing: 'summon_success',
+        timing: 'summon_both',
         cost: 'none',
         costLp: 1000,
         target: 'none',
@@ -2593,6 +2667,19 @@ function addNewCardToSet() {
     uploadedImageElement: null
   };
 
+  if (draft) {
+    const { name, type, race, attribute, level, atk, def, description, scale } = draft;
+    if (type & 67108864) {
+      // 生成器只返回 LINK 值，先按数量布置可编辑的箭头。
+      newCard.linkArrows = [5, 4, 6, 1, 7, 3, 8, 2].slice(0, level);
+    }
+    Object.assign(newCard, {
+      pendulumDescription: typeof draft.pendulumEffect === 'string' ? draft.pendulumEffect : '',
+      name, type, description, mainType: type & 1 ? 'monster' : type & 2 ? 'spell' : 'trap',
+      race: race ?? 1, attribute: attribute ?? 32, level: level ?? 4,
+      atk: atk ?? 0, def: def ?? 0, scale: scale ?? 1
+    });
+  }
   state.cardSet.push(newCard);
   switchToCardInSet(state.cardSet.length - 1);
   updateArchetypeDatalist();

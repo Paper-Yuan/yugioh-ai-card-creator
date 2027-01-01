@@ -8,27 +8,14 @@ let moduleSelectorManager = null;
 let conditionalDisplayManager = null;
 let parameterValidator = null;
 
-// 模块数据映射（从 module-library.ts 的20个模块映射到UI）
-const EFFECT_MODULES_DATA = [
-  { id: 'special_summon_from_hand', name: '从手卡特殊召唤', nameEn: 'Special Summon from Hand', category: 'summon', description: '在满足特定条件时，可以从手卡特殊召唤此卡', tags: ['特召', '手卡', '条件召唤'] },
-  { id: 'special_summon_from_grave', name: '从墓地特殊召唤', nameEn: 'Special Summon from Graveyard', category: 'summon', description: '从墓地特殊召唤怪兽', tags: ['特召', '墓地', '复活'] },
-  { id: 'search_deck', name: '从卡组检索', nameEn: 'Search from Deck', category: 'search', description: '从卡组检索特定卡片加入手牌', tags: ['检索', '卡组', '加入手牌'] },
-  { id: 'add_from_deck_to_hand', name: '卡组加入手牌', nameEn: 'Add from Deck to Hand', category: 'search', description: '将卡组特定卡片加入手牌（不选择对象）', tags: ['检索', '加入手牌'] },
-  { id: 'destroy_card', name: '破坏卡片', nameEn: 'Destroy Card', category: 'destroy', description: '破坏场上或其他区域的卡片', tags: ['破坏', '场上'] },
-  { id: 'draw_card', name: '抽卡效果', nameEn: 'Draw Card', category: 'draw', description: '从卡组抽取指定数量的卡片', tags: ['抽卡', '卡组'] },
-  { id: 'inflict_damage', name: '造成伤害', nameEn: 'Inflict Damage', category: 'damage', description: '给对手造成指定数值的伤害', tags: ['伤害', '效果伤害'] },
-  { id: 'gain_lp', name: '回复生命值', nameEn: 'Gain Life Points', category: 'damage', description: '回复指定数值的生命值', tags: ['回复', '生命值'] },
-  { id: 'negate_effect', name: '无效效果', nameEn: 'Negate Effect', category: 'negate', description: '无效对手发动的卡片效果', tags: ['无效', '反制'] },
-  { id: 'banish_card', name: '除外卡片', nameEn: 'Banish Card', category: 'banish', description: '将卡片从场上或其他区域除外', tags: ['除外', '移除'] },
-  { id: 'atk_def_change', name: '攻守变化', nameEn: 'ATK/DEF Change', category: 'stat', description: '改变怪兽的攻击力或守备力', tags: ['攻守', '变化'] },
-  { id: 'send_to_grave', name: '送去墓地', nameEn: 'Send to Graveyard', category: 'effect', description: '将卡片从卡组或场上送去墓地', tags: ['送墓', '堆墓'] },
-  { id: 'token_summon', name: '衍生物生成', nameEn: 'Token Generation', category: 'summon', description: '特殊召唤衍生物到场上', tags: ['衍生物', '特召', '生成'] },
-  { id: 'disable_effect', name: '使效果无效化', nameEn: 'Disable Effect', category: 'negate', description: '使怪兽的效果无效化', tags: ['无效化', '效果'] },
-  { id: 'change_control', name: '控制权转移', nameEn: 'Change Control', category: 'effect', description: '改变怪兽的控制权', tags: ['控制', '夺取'] },
-  { id: 'change_position', name: '表示形式变更', nameEn: 'Change Position', category: 'effect', description: '改变怪兽的表示形式', tags: ['表示', '翻转', '守备'] },
-  { id: 'to_deck', name: '返回卡组', nameEn: 'Return to Deck', category: 'effect', description: '将卡片返回卡组（顶部/底部/洗入）', tags: ['返回', '卡组', '洗牌'] },
-  { id: 'attach_xyz_material', name: '超量素材附加', nameEn: 'Attach Xyz Material', category: 'effect', description: '将卡片作为超量素材附加到超量怪兽', tags: ['超量', '素材', '附加'] }
-];
+// 两种选择方式共用向导中的真实动作 ID 与可选范围。
+function wizardModules() {
+  return Array.from(document.getElementById('wizardAction').options, option => ({
+    id: option.value, name: option.textContent.trim(), nameEn: option.value,
+    description: option.closest('optgroup')?.label || '基础效果',
+    tags: option.value.split('_')
+  }));
+}
 
 /**
  * 初始化效果模块选择器（页面加载后调用）
@@ -41,21 +28,14 @@ function initializeModuleSelector() {
   }
 
   // 创建模块选择器实例
-  moduleSelectorManager = new ModuleSelectorManager(EFFECT_MODULES_DATA, container);
+  moduleSelectorManager = new ModuleSelectorManager(wizardModules(), container);
   
   // 设置模块选择回调
   moduleSelectorManager.onModuleSelected = function(moduleId) {
     console.log('选择了模块:', moduleId);
     
-    // 同步到传统下拉菜单（向后兼容）
-    const legacySelect = document.getElementById('wizardAction');
-    if (legacySelect) {
-      legacySelect.value = moduleId;
-      legacySelect.dispatchEvent(new Event('change'));
-    }
-    
-    // 触发参数加载
     loadModuleParameters(moduleId);
+    toggleModuleSelector();
   };
 
   // 初始化条件显示管理器
@@ -101,19 +81,10 @@ function toggleModuleSelector() {
  * @param {string} moduleId - 模块ID
  */
 function loadModuleParameters(moduleId) {
-  const module = EFFECT_MODULES_DATA.find(m => m.id === moduleId);
-  if (!module) {
-    console.warn('未找到模块:', moduleId);
-    return;
-  }
-
-  // 这里可以扩展为动态加载模块的参数配置界面
-  console.log('加载模块参数:', module.name);
-  
-  // 触发现有的参数加载逻辑（如果存在）
-  if (typeof onWizardActionChanged === 'function') {
-    onWizardActionChanged(moduleId);
-  }
+  const select = document.getElementById('wizardAction');
+  if (!wizardModules().some(item => item.id === moduleId)) return;
+  select.value = moduleId;
+  select.dispatchEvent(new Event('change'));
 }
 
 /**

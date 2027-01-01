@@ -12,6 +12,22 @@ export interface CardData {
   description: string;
   pendulumEffect?: string;
   imageUrl?: string;
+
+  /** 字段/系列名，导出时写入 strings.conf 的 !setname */
+  archetype?: string;
+  /** 系列码，前端存 '0x7f01' 形式的十六进制字符串，也兼容十进制数字 */
+  setcode?: string | number;
+  /** datas.category：效果类别位掩码 */
+  category?: number;
+  /** 同名卡别名（原卡对应 ID） */
+  alias?: number;
+  /** 各效果的简要描述，写入 texts.str1..str16，缺失会让游戏内显示 Unknown */
+  effectStrings?: string[];
+  /** 'ja' 时优先取日文文本 */
+  language?: string;
+  jaDescription?: string;
+  pendulumDescription?: string;
+  jaPendulumDescription?: string;
 }
 
 export enum CardType {
@@ -82,14 +98,14 @@ export enum Attribute {
 }
 
 export enum LinkMarker {
-  TOP_LEFT = 0x001,
-  TOP = 0x002,
-  TOP_RIGHT = 0x004,
+  BOTTOM_LEFT = 0x001,
+  BOTTOM = 0x002,
+  BOTTOM_RIGHT = 0x004,
   LEFT = 0x008,
   RIGHT = 0x020,
-  BOTTOM_LEFT = 0x040,
-  BOTTOM = 0x080,
-  BOTTOM_RIGHT = 0x100
+  TOP_LEFT = 0x040,
+  TOP = 0x080,
+  TOP_RIGHT = 0x100
 }
 
 export interface AICardRequest {
@@ -102,6 +118,8 @@ export interface AICardRequest {
 export interface CardImageOptions {
   imageUrl?: string;
   imagePath?: string;
+  /** 已在内存中的卡图，优先于路径，避免为一次渲染落盘临时文件 */
+  imageData?: Buffer;
   customBackground?: string;
   foil?: boolean;
 }

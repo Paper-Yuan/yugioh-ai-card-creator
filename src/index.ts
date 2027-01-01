@@ -2,6 +2,7 @@ import { AICardGenerator } from './ai-generator.js';
 import { CDBManager } from './cdb-manager.js';
 import { CardImageGenerator } from './image-generator.js';
 import { CardData, AICardRequest, CardImageOptions } from './types.js';
+import { parseCardId, sanitizePathComponent } from './input-guard.js';
 import { mkdir } from 'fs/promises';
 import path from 'path';
 
@@ -31,18 +32,23 @@ export class YuGiOhCardCreator {
     // 生成卡片数据
     console.log('Generating card data with AI...');
     const card = await this.aiGenerator.generateCard(request);
+    card.id = this.assertValidId(card.id);
 
     // 创建 CDB 数据库
     const cdbPath = path.join(workspaceDir, `${card.id}.cdb`);
     console.log('Creating card database...');
-    await this.cdbManager.createDatabase(cdbPath);
+    await this.cdbManager.createDatabase();
     this.cdbManager.addCard(card);
     await this.cdbManager.saveDatabase(cdbPath);
     this.cdbManager.close();
 
     // 生成卡片图片
     console.log('Generating card image...');
-    const imagePath = path.join(workspaceDir, 'images', `${card.id}_${card.name}.png`);
+    const imagePath = path.join(
+      workspaceDir,
+      'images',
+      `${card.id}_${sanitizePathComponent(card.name)}.png`
+    );
     await this.imageGenerator.generateCardImage(card, imageOptions, imagePath);
 
     return { card, imagePath, cdbPath };
@@ -72,7 +78,10 @@ export class YuGiOhCardCreator {
     // 创建 CDB 数据库并添加所有卡片
     const cdbPath = path.join(workspaceDir, 'cards.cdb');
     console.log('Creating card database...');
-    await this.cdbManager.createDatabase(cdbPath);
+    await this.cdbManager.createDatabase();
+    for (const card of cards) {
+      card.id = this.assertValidId(card.id);
+    }
     this.cdbManager.addCards(cards);
     await this.cdbManager.saveDatabase(cdbPath);
     this.cdbManager.close();
@@ -91,8 +100,7 @@ export class YuGiOhCardCreator {
   /**
    * 从现有卡片数据生成图片
    */
-  async generateImageForExistingCard(
-    card: CardData,
+  async generateImageForExistingCard(    card: CardData,
     imageOptions: CardImageOptions,
     outputPath: string
   ): Promise<string> {
@@ -118,6 +126,15 @@ export class YuGiOhCardCreator {
       imageOptions,
       outputDir
     );
+  }
+
+  /** 卡片 ID 会被拼进数据库名与文件名，先确认它是合法的 YGOPro ID */
+  private assertValidId(id: unknown): number {
+    const parsed = parseCardId(id);
+    if (parsed === null) {
+      throw new Error(`非法卡片 ID: ${String(id)}`);
+    }
+    return parsed;
   }
 }
 

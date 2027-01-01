@@ -2650,3 +2650,24 @@ small {
 
 
 
+
+#aiWorkflowModal [hidden] { display: none; }
+#aiWorkflowModal .modal-body { overflow-y: auto; min-height: 0; }
+#aiWorkflowModal .modal-footer { flex-wrap: wrap; }
+#aiWorkflowModal .ai-tools { display: flex; align-items: center; justify-content: space-between; }
+#aiCount, #aiResult small { color: #aab9ce; font-size: 12px; }
+#aiStatus { color: #fcd486; font-size: 13px; overflow-wrap: anywhere; }
+#aiStatus:empty { display: none; }
+#aiResult { padding: 16px; background: #101723; border-left: 3px solid #eeb04c; border-radius: 6px; overflow-wrap: anywhere; }
+#aiName { font-size: 18px; color: #ffe2a7; }
+#aiStats { color: #afc6e1; margin: 6px 0; font-size: 13px; }
+#aiText { white-space: pre-wrap; line-height: 1.7; margin-bottom: 12px; }
+@media (max-width: 540px) {
+  #aiWorkflowModal .modal-footer .btn { flex: 1; padding: 9px 6px; white-space: nowrap; min-width: 0; }
+  #aiWorkflowModal .modal-container { max-height: 94dvh; }
+}
+
+#recipeOptions[hidden], .input-field[hidden] { display: none; }
+#recipeOptions:not([hidden]) { padding: 14px; border-left: 3px solid #eab553; background: #151e2c; gap: 12px; }
+#recipeOptions label { font-size: 13px; color: #d5dfef; }
+#recipeOptions small { color: #b5c5dc; }

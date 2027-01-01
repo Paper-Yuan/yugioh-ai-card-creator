@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const archiver = require('archiver');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
@@ -54,20 +55,22 @@ if (fs.existsSync(exeSource)) {
   console.log('⚠️  未找到 EXE 启动器，请先运行 npm run package:win');
 }
 
-// 5. 移除商业字体文件并确保保留开源字体
-const fontDir = path.join(DIST_DIR, 'web/public/assets/yugioh/font');
-const commercialFonts = [
-  'RenderFontChineseSimplified.ttf',
-  'RenderFontJapanese.ttf',
-  'FOT-Rodin Pro DB.otf',
-  'Yu-Gi-Oh! FOT-Rodin ProN DB.ttf'
-];
+// 5. 剔除不可再分发的商业字体，并核对随包分发的开源字体
+//    名单唯一真相是 .gitignore 的「商业字体」段：交给 strip-restricted-fonts.js 用
+//    git check-ignore 判定。此前这里自带的硬编码名单有两项文件名根本不存在
+//    （RenderFontJapanese.ttf / FOT-Rodin Pro DB.otf），却漏掉了实际存在的
+//    FOT-Rodin Pro.ttf、YGOLDDFLeisho3/4.ttf、AtkDef.ttf、ygo-cardkey.ttf，
+//    等于公开包里仍然带着不可再分发字体。
+const publicAssetsDir = path.join(DIST_DIR, 'web/public');
+execFileSync(process.execPath, ['scripts/strip-restricted-fonts.js', publicAssetsDir], {
+  cwd: PROJECT_ROOT,
+  stdio: 'inherit'
+});
 
+const fontDir = path.join(publicAssetsDir, 'assets/yugioh/font');
 const openSourceFonts = [
   'SourceHanSansSC-Bold.otf',
   'SourceHanSansSC-Medium.otf',
-  'YGOLDDFLeisho3.ttf',
-  'AtkDef.ttf',
   'ygo-sc.woff2',
   'ygo-atk-def.woff2',
   'ygo-link.woff2',
@@ -75,14 +78,6 @@ const openSourceFonts = [
 ];
 
 if (fs.existsSync(fontDir)) {
-  commercialFonts.forEach(font => {
-    const fontPath = path.join(fontDir, font);
-    if (fs.existsSync(fontPath)) {
-      fs.unlinkSync(fontPath);
-      console.log(`🗑️  已移除商业字体: ${font}`);
-    }
-  });
-  
   // 验证开源字体是否存在
   let missingFonts = 0;
   openSourceFonts.forEach(font => {
@@ -115,7 +110,7 @@ const readmeContent = `# 游戏王 AI 制卡器 - Public 版本
 
 ## 字体说明
 
-本 Public 版本使用开源字体，符合商业友好许可：
+本 Public 版本只随包分发可再分发的字体：
 
 ### 中文字体
 - **SourceHanSansSC-Bold.otf** (思源黑体)
@@ -123,18 +118,17 @@ const readmeContent = `# 游戏王 AI 制卡器 - Public 版本
   - 许可: SIL Open Font License 1.1
   - 来源: Adobe / Google
 
-### 日文效果文本字体
-- **YGOLDDFLeisho3.ttf**
-  - 开源替代字体，适用于日文效果文本渲染
-
-### 特殊字体
-- **AtkDef.ttf** (攻守数值)
+### Web 子集字体
 - **ygo-sc.woff2** (简体中文 Web 字体)
-- **ygo-atk-def.woff2** (攻守图标)
+- **ygo-atk-def.woff2** (攻守数值)
 - **ygo-link.woff2** (连接箭头)
 - **ygo-password.woff2** (密码数字)
 
-所有字体文件均为开源或免费商用，无商业使用限制。
+### 未包含的字体
+原作卡面的方正楷体、FOT-Rodin、DFGLeisho、AtkDef.ttf、ygo-cardkey.ttf 属于受版权保护的游戏素材，
+按 .gitignore 的「商业字体」段判定不可再分发，因此不随本包分发。CSS 的 @font-face 回退链在检测不到
+它们时会自动改用思源黑体，功能不受影响。本地自用版（npm run pack:personal）保留这些字体以获得
+更接近官方的字形。
 
 ## 功能特性
 

@@ -1,0 +1,31 @@
+const {app,BrowserWindow}=require('electron')
+const express=require('express')
+const server=express().use(express.static('src/web/public')).listen(0,'127.0.0.1')
+app.whenReady().then(async()=>{
+ const w=new BrowserWindow({show:false,webPreferences:{partition:'wizard-test',backgroundThrottling:false}})
+ w.webContents.on('console-message',(_,l,m)=>{if(l>=3)console.log(m.slice(0,160))})
+ await w.loadURL('http://127.0.0.1:'+server.address().port)
+ await new Promise(r=>setTimeout(r,500))
+ console.log(await w.webContents.executeJavaScript(`(async()=>{
+ const el=id=>document.getElementById(id)
+ jumpToStep(2)
+ const set=(id,value)=>{el(id).value=value;el(id).dispatchEvent(new Event('change',{bubbles:true}))}
+ set('wizardAction','fx_remove')
+ set('fxZone','grave')
+ set('fxMode','resolve')
+ set('fxCount','2')
+ set('fxSet','0x7e')
+ const summary=[state.cardData.description,state.generatedScript.includes('c:IsSetCard(126)'),state.generatedScript.includes('LOCATION_GRAVE,2,2')]
+ set('wizardAction','indestructable_both')
+ summary.push(state.generatedScript.includes('EFFECT_INDESTRUCTABLE_BATTLE'))
+ set('wizardAction','fx_draw')
+ set('fxValue','4')
+ summary.push(state.generatedScript.includes('local p,n=tp,4'))
+ toggleModuleSelector()
+ summary.push(document.getElementById('enhancedModuleSelectorContainer').innerText.slice(0,120))
+ addNewCardToSet()
+ switchToCardInSet(0)
+ summary.push(state.generatedScript.includes('local p,n=tp,4'),el('fxValue')?.value)
+ return [state.cardData.category, state.cardData.category===256, summary]
+ })()`))
+}).catch(console.error).finally(()=>app.exit())

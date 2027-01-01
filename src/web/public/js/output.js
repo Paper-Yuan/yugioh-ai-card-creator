@@ -72,6 +72,7 @@ async function downloadSingleCdb() {
   readFormToState();
   if (state.assembler && state.selectedEffects) {
     state.cardData.effectStrings = state.assembler.getEffectStrings(state.selectedEffects, state.cardData.language === 'ja');
+    state.cardData.category = state.assembler.getCategoryMask(state.selectedEffects);
   }
   showLoading(true, '正在通过 WebAssembly 构建 SQLite 数据库...');
 
@@ -94,6 +95,7 @@ async function downloadFullZipPackage() {
   compileLuaPreview();
   if (state.assembler && state.selectedEffects) {
     state.cardData.effectStrings = state.assembler.getEffectStrings(state.selectedEffects, state.cardData.language === 'ja');
+    state.cardData.category = state.assembler.getCategoryMask(state.selectedEffects);
   }
   showLoading(true, '正在通过 JSZip 纯客户端高速打包 YGOPro 扩展包...');
 
@@ -176,6 +178,7 @@ async function downloadMdpro3Package(isSet = false) {
   compileLuaPreview();
   if (state.assembler && state.selectedEffects) {
     state.cardData.effectStrings = state.assembler.getEffectStrings(state.selectedEffects, state.cardData.language === 'ja');
+    state.cardData.category = state.assembler.getCategoryMask(state.selectedEffects);
   }
   showLoading(true, '正在生成手机端 MDPro3 标准扩展包 (.ypk)...');
 
