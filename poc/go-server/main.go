@@ -234,13 +234,15 @@ func main() {
 	mux.HandleFunc("GET /api/local-cdb", handleLocalCdb)
 	mux.HandleFunc("GET /api/modules", handleModules)
 	mux.HandleFunc("GET /api/modules/{id}", handleModuleByID)
+	mux.HandleFunc("POST /api/export-single-card", handleExportSingleCard)
+	mux.HandleFunc("POST /api/export-cards", handleExportCards)
 
 	publicDir := resolvePublicDir()
 	mux.Handle("/", http.FileServer(http.Dir(publicDir)))
 
 	addr := "127.0.0.1:" + port
 	log.Printf("Go PoC server listening on http://%s (public: %s, modules: %d)", addr, publicDir, len(modules))
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := http.ListenAndServe(addr, withOriginGuard(mux)); err != nil {
 		log.Fatal(err)
 	}
 }
