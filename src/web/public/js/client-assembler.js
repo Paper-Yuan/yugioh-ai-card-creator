@@ -2008,7 +2008,10 @@ end`);
         } else if (recipeCat[cfg.r.category]) {
           mask |= recipeCat[cfg.r.category];
         }
-        if (action === 'fx_salvage') mask |= 0x400;
+        if (action === 'fx_token') mask |= 0x40000 | 0x80000;
+        else if (action === 'fx_counter') mask |= 0x4000000;
+        else if (action === 'fx_overlay') mask |= 0;
+        else if (action === 'fx_salvage') mask |= 0x400;
         else if (action === 'fx_mill') mask |= 0x80;
         else if (action === 'fx_discard') mask |= 0x40;
         continue;

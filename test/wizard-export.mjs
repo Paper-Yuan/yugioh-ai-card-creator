@@ -19,7 +19,7 @@ function verify(slots,type=33,extra={}) {
   const id = 150000000 + cards.length;
   const card = { id, name:'测试'+id, type, level:4, scale:3, race:1, attribute:1, atk:1800, def:1200,
     description:slots.map((s,i)=>assembler.generateEffectText(i,s)).join('\n'),
-    effectStrings:assembler.getEffectStrings(slots), category:assembler.getCategoryMask(slots), ...extra };
+    effectSlots:slots, effectStrings:assembler.getEffectStrings(slots), category:assembler.getCategoryMask(slots), ...extra };
   if (extra.pendulumEffect) card.effectStrings[15]=assembler.generatePendulumText(extra.pendulumEffect);
   const script = assembler.generateScript(card,slots);
   assert.doesNotMatch(script+' '+card.description,/undefined|NaN|\[object Object\]/);
@@ -38,11 +38,39 @@ for (const r of EffectRecipes.recipes.values()) {
       assert.equal(script.includes('EFFECT_FLAG_CARD_TARGET'),target);
       assert.equal(script.includes('Duel.SelectTarget('),target);
       assert.ok(script.includes('function s.op1('));
-      assert.ok(script.includes(r.operation.split('(')[0]));
+      if (r.operation) assert.ok(script.includes(r.operation.split('(')[0]));
       if (target) assert.ok(script.includes('IsRelateToEffect'));
+      if (r.id==='fx_counter') {
+        assert.ok(script.includes('IsCanAddCounter(1,2)'),r.id);
+        assert.ok(script.includes('AddCounter(1,2)'),r.id);
+        assert.ok(script.includes('CATEGORY_COUNTER'),r.id);
+      }
+      if (r.id==='fx_overlay') {
+        assert.ok(script.includes('Duel.Overlay('),r.id);
+        assert.ok(script.includes('c:IsCanOverlay()'),r.id);
+        assert.ok(script.includes('c:IsType(TYPE_XYZ)'),r.id);
+        assert.ok(script.includes('Duel.SelectMatchingCard(tp,s.pick1,tp,'),r.id);
+      }
     }
   }
 }
+const counterSlot={action:'fx_counter',fxZone:'monster',fxSide:'both',fxMode:'resolve',fxCount:2,fxCounter:'0x4',timing:'ignition_omit'};
+const counterScript=verify([counterSlot]);
+assert.ok(counterScript.includes('IsCanAddCounter(4,2)'));
+assert.ok(counterScript.includes('sg:GetFirst():AddCounter(4,2)'));
+assert.ok(!counterScript.includes('Duel.SelectTarget('));
+assert.ok(counterScript.includes('Duel.SelectMatchingCard(tp,s.pick1,tp,LOCATION_MZONE,LOCATION_MZONE,1,1,nil)'));
+assert.equal(EffectRecipes.config(counterSlot).ct,4);
+assert.equal(EffectRecipes.config({...counterSlot,fxCounter:'10'}).ct,10);
+assert.equal(EffectRecipes.config({...counterSlot,fxCounter:'0xFFFFFFF'}).ct,0xFFFFFFF);
+assert.equal(EffectRecipes.config({...counterSlot,fxCounter:'0x10000000'}).ct,1);
+assert.equal(EffectRecipes.config({...counterSlot,fxCounter:'0'}).ct,1);
+const overlayScript=verify([{action:'fx_overlay',fxZone:'grave',fxSide:'self',fxCount:1,fxType:'monster',timing:'ignition_omit'}]);
+assert.ok(overlayScript.includes('Duel.Overlay(tc,g)'));
+assert.ok(overlayScript.includes('c:IsCanOverlay()'));
+assert.ok(overlayScript.includes('Duel.IsExistingTarget(s.xpick1,tp,LOCATION_MZONE,LOCATION_MZONE,1,nil)'));
+assert.deepEqual(EffectRecipes.tokenCard({fxValue:'1500',fxLevel:'4',fxAttr:'光',fxRace:'魔法师'}),{atk:1500,def:1500,level:4,race:2,attribute:16});
+assert.deepEqual(EffectRecipes.tokenCard({}),{atk:1000,def:1000,level:1,race:1,attribute:1});
 const slots=[{action:'choice_free'},{action:'fx_draw'},{action:'choice_draw_or_burn'},{action:'fx_remove'}];
 const script=verify(slots);
 for (const i of [0,1,2,3,4,5,6,7]) assert.ok(script.includes('aux.Stringid(id,'+i+')'));
@@ -82,6 +110,8 @@ for (const [slot, mask] of [
   [{action:'fx_salvage'}, 0x410],
   [{action:'fx_discard'}, 0x40],
   [{action:'fx_revive'}, 0x40000],
+  [{action:'fx_counter'}, 0x4000000],
+  [{action:'fx_overlay'}, 0],
   [{action:'fx_control'}, 0x1000],
   [{action:'fx_atk_up'}, 0x2000],
   [{action:'fx_damage'}, 0x400000],
@@ -98,14 +128,39 @@ for (const type of [65,8193,8388609,129,262146,131076,524290]) verify([{action:'
 verify([{action:'fx_draw'}],0x1000021);
 verify([{action:'fx_draw'}],0x4000021,{linkArrows:[1,3,5,7]});
 verify([{action:'fx_draw'}],2);
+assert.equal(assembler.getCategoryMask([{action:'fx_token'}]),0x40000|0x80000);
+const tokenScript=verify([{action:'fx_token',fxCount:3,fxValue:1500,fxLevel:4,fxAttr:'光',fxRace:'魔法师',timing:'ignition_omit',countLimit:'hopt',cost:'none'}]);
+assert.ok(tokenScript.includes('Duel.CreateToken(tp,id+1)'));
+assert.ok(tokenScript.includes('Duel.SpecialSummonStep(token,0,tp,tp,false,false,POS_FACEUP)'));
+assert.ok(tokenScript.includes('Duel.SpecialSummonComplete()'));
+assert.ok(tokenScript.includes('CATEGORY_TOKEN'));
+assert.ok(tokenScript.includes('Duel.IsPlayerCanSpecialSummonMonster(tp,id+1,0,TYPES_TOKEN_MONSTER,1500,1500,4,2,ATTRIBUTE_LIGHT)'));
+assert.equal(cards.at(-1).category,0x40000|0x80000);
+const tokenCard=cards.at(-1);
 const bytes=await cdb.buildMergedCdbBuffer(cards);
 const db=new cdb.SQL.Database(bytes);
 const rows=db.exec('SELECT id,level,def,atk,race,attribute,category,str1 FROM datas JOIN texts USING(id) ORDER BY id')[0].values;
-assert.equal(rows.length,cards.length);
-rows.forEach((row,i)=>{assert.equal(row[7],cards[i].effectStrings[0]);assert.equal(row[6],cards[i].category)});
-assert.equal(rows.at(-3)[1],0x03030004);
-assert.equal(rows.at(-2)[2],0xaa);
-assert.deepEqual(rows.at(-1).slice(1,6),[0,0,0,0,0]);
+const byId=new Map(rows.map(row=>[row[0],row]));
+assert.equal(rows.length,cards.length+1);
+for (const card of cards) {
+  const row=byId.get(card.id);
+  assert.equal(row[7],card.effectStrings[0]);
+  assert.equal(row[6],card.category);
+}
+assert.equal(byId.get(cards.at(-4).id)[1],0x03030004);
+assert.equal(byId.get(cards.at(-3).id)[2],0xaa);
+assert.deepEqual(byId.get(cards.at(-2).id).slice(1,6),[0,0,0,0,0]);
+const tokenRow=byId.get(tokenCard.id+1);
+assert.ok(tokenRow,'missing token row');
+assert.deepEqual(tokenRow.slice(1), [4, 1500, 1500, 2, 16, 0x80000, '']);
+const tokenData=db.exec(`SELECT type,atk,def,level,race,attribute,category FROM datas WHERE id=${tokenCard.id+1}`)[0].values[0];
+assert.deepEqual(tokenData,[0x4011,1500,1500,4,2,16,0x80000]);
+const tokenTexts=db.exec(`SELECT name,desc,str1,str16 FROM texts WHERE id=${tokenCard.id+1}`)[0].values[0];
+assert.match(tokenTexts[0],/衍生物/);
+assert.ok(tokenTexts[1].length>0);
+assert.equal(tokenTexts[2],'');
+assert.equal(tokenTexts[3],'');
+assert.equal(db.exec(`SELECT COUNT(*) FROM datas WHERE id=${tokenCard.id+1}`)[0].values[0][0],1);
 const single=new cdb.SQL.Database(await cdb.buildCdbBuffer(cards[0],['独立提示']));
 assert.equal(single.exec('select str1 from texts')[0].values[0][0],'独立提示');
 if (dir) fs.writeFileSync(path.join(dir,'cards.cdb'),bytes);

@@ -2,6 +2,23 @@
  * 客户端 YGOPro / MDPro3 CDB (SQLite) 数据库构建与卡密冲突分析引擎
  * 使用 WebAssembly sql.js 直接在浏览器/WebView 内操作官方兼容的 .cdb 文件
  */
+const TOKEN_ATTRIBUTES = ['地', '水', '炎', '风', '光', '暗', '神'];
+const TOKEN_RACES = '战士 魔法师 天使 恶魔 不死 机械 水 炎 岩石 鸟兽 植物 昆虫 雷 龙 兽 兽战士 恐龙 鱼 海龙 爬虫 念动力 幻神兽 创造神 幻龙 电子界 幻想魔'.split(' ');
+
+function tokenCardData(slot) {
+  const preset = window.EffectRecipes?.tokenCard?.(slot);
+  if (preset) return preset;
+  const clamp = (value, min, max, fallback) => {
+    const n = Number.parseInt(value, 10);
+    return Number.isInteger(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const atk = clamp(slot.fxValue, 0, 99999, 1000);
+  const race = TOKEN_RACES.includes(slot.fxRace) ? slot.fxRace : '战士';
+  const attr = TOKEN_ATTRIBUTES.includes(slot.fxAttr) ? slot.fxAttr : '地';
+  return { atk, def: atk, level: clamp(slot.fxLevel, 1, 12, 1),
+    race: 2 ** TOKEN_RACES.indexOf(race), attribute: 2 ** TOKEN_ATTRIBUTES.indexOf(attr) };
+}
+
 class ClientCDBManager {
   constructor() {
     this.SQL = null;
@@ -139,6 +156,25 @@ class ClientCDBManager {
         `INSERT OR REPLACE INTO texts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [cardId, cardData.name || '', fullDesc, ...strParams]
       );
+
+      // 衍生物行：若该卡有「特殊召唤衍生物」效果，按约定卡密（主卡 +1）补一条衍生物记录
+      const tokenSlot = Array.isArray(cardData.effectSlots)
+        ? cardData.effectSlots.find(slot => slot && slot.action === 'fx_token')
+        : null;
+      if (tokenSlot) {
+        const tokenId = cardId + 1;
+        const token = tokenCardData(tokenSlot);
+        const baseName = cardData.name || '未命名卡片';
+        db.run(
+          `INSERT OR REPLACE INTO datas VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [tokenId, 3, 0, 0, 0x4011, token.atk, token.def, token.level & 0xff, token.race, token.attribute, 0x80000]
+        );
+        db.run(
+          `INSERT OR REPLACE INTO texts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [tokenId, `${baseName} 衍生物`, `「${baseName}」的效果特殊召唤的衍生物。攻击力${token.atk}／守备力${token.def}`,
+            ...Array(16).fill('')]
+        );
+      }
     }
 
     // 4. 导出二进制数据

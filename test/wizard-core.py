@@ -38,7 +38,9 @@ core.set_card_reader(read)
 core.set_message_handler(log)
 for code,row in cards.items():
     script=Path('script',f'c{code}.lua')
-    assert script.exists()
+    if not script.exists():
+        assert row[1]&0x4000,f'missing script for {code}'  # tokens have no script
+        continue
     duel=core.create_duel(123)
     core.new_card(duel,code,0,0,4 if row[1]&1 else 8,0,1)
     probe=Path('script','check-wizard.lua')

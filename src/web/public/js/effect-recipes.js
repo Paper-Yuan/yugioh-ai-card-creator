@@ -36,6 +36,8 @@ window.EffectRecipes = (() => {
   }
   const add = (id, group, zh, ja, category, options) =>
     recipes.set(id, { id, group, zh, ja, category, ...options });
+  const special = (id, group, zh, ja, category, hint, extra = {}) =>
+    add(id, group, zh, ja, category, { hint, ...extra });
   const zones = {
     field: ['场上', 'フィールド', 'LOCATION_ONFIELD'],
     monster: ['怪兽区域', 'モンスターゾーン', 'LOCATION_MZONE'],
@@ -107,8 +109,16 @@ window.EffectRecipes = (() => {
   const tokenRace = slot => races.includes(slot.fxRace) ? slot.fxRace : '战士';
   const tokenLevel = slot => Math.max(1,Math.min(12,Number.parseInt(slot.fxLevel,10)||1));
   const tokenValue = slot => { const v=Number.parseInt(slot.fxValue,10); return Number.isInteger(v)?Math.max(0,Math.min(99999,v)):1000; };
-  const counterType = slot => { const v=String(slot.fxCounter??'0x1').trim();
-    return /^(?:0x[\da-f]{1,7}|\d{1,8})$/i.test(v)?Number(v):1; };
+  const counterType = slot => {
+    const v=String(slot.fxCounter??'0x1').trim();
+    if (!/^(?:0x[\da-f]{1,7}|\d{1,9})$/i.test(v)) return 1;
+    const n=Number(v);
+    return Number.isInteger(n)&&n>=1&&n<=0xfffffff?n:1;
+  };
+  function tokenCard(slot) {
+    return { atk:tokenValue(slot), def:tokenValue(slot), level:tokenLevel(slot),
+      race:2**races.indexOf(tokenRace(slot)), attribute:2**attributes.indexOf(tokenAttr(slot)) };
+  }
   function config(slot) {
     const r=recipes.get(slot.action);
     if (!r) return null;
@@ -197,8 +207,7 @@ window.EffectRecipes = (() => {
       `    local token=Duel.CreateToken(tp,id+1)`,
       `    Duel.SpecialSummonStep(token,0,tp,tp,false,false,POS_FACEUP)`,
       `  end`,
-      `  Duel.SpecialSummonComplete()`,
-      `end`
+      `  Duel.SpecialSummonComplete()`
     ];
   }
 
@@ -208,10 +217,11 @@ window.EffectRecipes = (() => {
     const own=side==='opponent'?'0':loc;
     const opp=side==='self'?'0':loc;
     const f='s.pick'+idx;
+    const controller=side==='both'?'':`chkc:IsControler(${side==='self'?'tp':'1-tp'}) and `;
     const lines=[`function ${f}(c)`,`  return c:IsFaceup() and c:IsCanAddCounter(${ct},${count})`,'end',
       `function s.tg${idx}(e,tp,eg,ep,ev,re,r,rp,chk,chkc)`,
-      target?`  if chkc then return chkc:IsLocation(${loc}) and ${side==='both'?'':`chkc:IsControler(${side==='self'?'tp':'1-tp'}) and `}${f}(chkc) end`:'  if chkc then return false end',
-      `  if chk==0 then return Duel.IsExisting${target?'Target':'MatchingCard'}(tp,${f},tp,${own},${opp},1,nil) end`,
+      target?`  if chkc then return chkc:IsLocation(${loc}) and ${controller}${f}(chkc) end`:'  if chkc then return false end',
+      `  if chk==0 then return Duel.IsExisting${target?'Target':'MatchingCard'}(${f},tp,${own},${opp},1,nil) end`,
       '  Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_COUNTER)',
       target?`  local g=Duel.SelectTarget(tp,${f},tp,${own},${opp},1,1,nil)`:`  local g=Duel.SelectMatchingCard(tp,${f},tp,${own},${opp},1,1,nil)`,
       `  Duel.SetOperationInfo(0,CATEGORY_COUNTER,g,1,0,${ct})`,'end',
@@ -221,9 +231,9 @@ window.EffectRecipes = (() => {
         `  if tc:IsCanAddCounter(${ct},${count}) then tc:AddCounter(${ct},${count}) end`);
     } else {
       lines.push(`  local g=Duel.GetMatchingGroup(${f},tp,${own},${opp},nil)`,'  if #g==0 then return end',
-        '  Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_COUNTER)',`  local sg=g:Select(tp,1,1,nil)`,'  if #sg>0 then sg:GetFirst():AddCounter('+ct+','+count+') end');
+        '  Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_COUNTER)','  local sg=g:Select(tp,1,1,nil)',
+        `  if #sg>0 then sg:GetFirst():AddCounter(${ct},${count}) end`);
     }
-    lines.push('end');
     return lines;
   }
 
@@ -233,6 +243,7 @@ window.EffectRecipes = (() => {
     const own=side==='opponent'?'0':loc;
     const opp=side==='self'?'0':loc;
     const f='s.pick'+idx;
+    const x='s.xpick'+idx;
     const spec=[];
     if (zone==='removed') spec.push('c:IsFaceup()');
     if (types[type][2]) spec.push('c:IsType('+types[type][2]+')');
@@ -244,25 +255,23 @@ window.EffectRecipes = (() => {
     if (set) spec.push('c:IsSetCard('+set+')');
     if ((attr||race||maxAtk!==null||code||set||type!=='any') && ['field','monster','back'].includes(zone)) spec.push('c:IsFaceup()');
     spec.push('c:IsCanOverlay()');
-    const args=`${f},tp,${own},${opp},${count}`;
-    const category=zone==='grave'?'CATEGORY_LEAVE_GRAVE':'CATEGORY_LEAVE_GRAVE';
     return [
       `function ${f}(c)`,'  return '+spec.join(' and '),'end',
-      `function s.xpick${idx}(c)`,'  return c:IsFaceup() and c:IsType(TYPE_XYZ)','end',
+      `function ${x}(c)`,'  return c:IsFaceup() and c:IsType(TYPE_XYZ)','end',
       `function s.tg${idx}(e,tp,eg,ep,ev,re,r,rp,chk,chkc)`,
-      `  if chkc then return chkc:IsLocation(LOCATION_MZONE) and s.xpick${idx}(chkc) end`,
-      `  if chk==0 then return Duel.IsExistingTarget(s.xpick${idx},tp,LOCATION_MZONE,LOCATION_MZONE,1,nil) and Duel.IsExistingMatchingCard(${args},nil) end`,
+      `  if chkc then return chkc:IsLocation(LOCATION_MZONE) and ${x}(chkc) end`,
+      `  if chk==0 then return Duel.IsExistingTarget(${x},tp,LOCATION_MZONE,LOCATION_MZONE,1,nil)`,
+      `    and Duel.IsExistingMatchingCard(${f},tp,${own},${opp},${count},nil) end`,
       '  Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_TARGET)',
-      `  local g=Duel.SelectTarget(tp,s.xpick${idx},tp,LOCATION_MZONE,LOCATION_MZONE,1,1,nil)`,
-      `  Duel.SetOperationInfo(0,${category},nil,${count},0,0)`,
+      `  local g=Duel.SelectTarget(tp,${x},tp,LOCATION_MZONE,LOCATION_MZONE,1,1,nil)`,
+      `  Duel.SetOperationInfo(0,CATEGORY_LEAVE_GRAVE,g,${count},0,0)`,
       'end',
       `function s.op${idx}(e,tp,eg,ep,ev,re,r,rp)`,
       '  local tc=Duel.GetFirstTarget()',
-      '  if not tc or not tc:IsRelateToEffect(e) then return end',
+      '  if not tc or not tc:IsRelateToEffect(e) or not tc:IsFaceup() or not tc:IsType(TYPE_XYZ) then return end',
       '  Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_XMATERIAL)',
-      `  local g=Duel.SelectMatchingCard(tp,${args},${count},nil)`,
-      '  if #g>0 then Duel.Overlay(tc,g) end',
-      'end'
+      `  local g=Duel.SelectMatchingCard(tp,${f},tp,${own},${opp},${count},${count},nil)`,
+      '  if #g>0 then Duel.Overlay(tc,g) end'
     ];
   }
 
@@ -346,14 +355,14 @@ window.EffectRecipes = (() => {
     document.getElementById('wizardTarget').closest('.input-field').hidden=!!cfg;
     if (!cfg) return;
     const {r,zone,side,type,value,count,target}=cfg;
-    function field(name,label,current,options,max) {
+    function field(name,label,current,options,max,min=1) {
       const wrap=document.createElement('label');
       wrap.className='input-field';
       wrap.textContent=label;
       const el=document.createElement(options?'select':'input');
       if (options) for (const [id,name] of Object.entries(options)) el.append(new Option(name,id));
-      else if (max) { el.type='number'; el.min=name==='fxMaxAtk'?0:1; el.max=max; }
-      else { el.placeholder='如 0x7e'; el.maxLength=6; }
+      else if (max) { el.type='number'; el.min=min; el.max=max; }
+      else { el.placeholder=name==='fxCounter'?'如 0x1':'如 0x7e'; el.maxLength=name==='fxCounter'?10:6; }
       el.value=current;
       el.id=name;
       el.onchange=()=>{
@@ -361,6 +370,10 @@ window.EffectRecipes = (() => {
         if (name==='fxSet' && el.value && (!/^(0x[\da-f]{1,4}|\d{1,5})$/i.test(el.value)||Number(el.value)>65535)) {
           el.value='';
           showNotification('系列码应为 1 至 65535 的整数，可用十六进制');
+        }
+        if (name==='fxCounter' && el.value.trim() && (!/^(?:0x[\da-f]{1,7}|\d{1,9})$/i.test(el.value.trim())||Number(el.value)<1||Number(el.value)>0xfffffff)) {
+          el.value='';
+          showNotification('指示物类型应为 1 至 0xFFFFFFF 的整数，可用十六进制');
         }
         onWizardFieldChanged(name,el.value);
         if (name==='fxType') {
@@ -377,7 +390,47 @@ window.EffectRecipes = (() => {
       panel.append(wrap);
     }
     const labels=(obj,keys)=>Object.fromEntries(keys.map(k=>[k,obj[k][0]]));
+    const pick=items=>Object.fromEntries(items.map(v=>[v,v]));
+    const choices=items=>Object.fromEntries([['','不限'],...items.map(v=>[v,v])]);
+    const note=msg=>{
+      const small=document.createElement('small');
+      small.style.gridColumn='1 / -1';
+      small.textContent=msg;
+      panel.append(small);
+    };
     const hidden=['deck','hand'].includes(zone);
+    if (r.id==='fx_token') {
+      field('fxCount','衍生物数量（1–6）',count,null,6);
+      field('fxValue','攻击力·守备力（0–99999）',value,null,99999,0);
+      field('fxLevel','等级（1–12）',tokenLevel(slot),null,12);
+      field('fxAttr','属性',tokenAttr(slot),pick(attributes));
+      field('fxRace','种族',tokenRace(slot),pick(races));
+      note('导出 cards.cdb 时会同时写入该衍生物（卡密为本卡 +1，卡名为「本卡名 衍生物」）。');
+      return;
+    }
+    if (r.id==='fx_counter') {
+      field('fxZone','选择区域',zone,labels(zones,r.locations));
+      field('fxSide','适用方',side,labels(sides,Object.keys(sides)));
+      field('fxMode','选择时点',target?'target':'resolve',{target:'发动时取对象',resolve:'处理时选择（不取对象）'});
+      field('fxCount','放置数量（1–10）',count,null,10);
+      field('fxCounter','指示物类型（1–0xFFFFFFF）',slot.fxCounter??'0x1');
+      return;
+    }
+    if (r.id==='fx_overlay') {
+      field('fxZone','选择区域',zone,labels(zones,r.locations));
+      if (!hidden) field('fxSide','适用方',side,labels(sides,Object.keys(sides)));
+      field('fxCount','素材数量（1–10）',count,null,10);
+      field('fxType','卡片种类',type,labels(types,Object.keys(types)));
+      if (!['spell','trap'].includes(type)) {
+        field('fxAttr','属性',slot.fxAttr||'',choices(attributes));
+        field('fxRace','种族',slot.fxRace||'',choices(races));
+        field('fxMaxAtk','攻击力上限（可留空）',slot.fxMaxAtk??'',null,99999,0);
+      }
+      field('fxCode','限定卡密（可留空）',slot.fxCode||'',null,999999999);
+      field('fxSet','限定系列码（可留空）',slot.fxSet||'');
+      note('以场上 1 只表侧表示的超量怪兽为对象，把选到的卡重叠在它下面作为超量素材。');
+      return;
+    }
     if (!r.player) field('fxZone','选择区域',zone,labels(zones,r.locations));
     if (!hidden&&!r.opponent) field('fxSide','适用方',side,labels(sides,r.player?['self','opponent']:Object.keys(sides)));
     if (!r.player) {
@@ -385,20 +438,16 @@ window.EffectRecipes = (() => {
       if (!r.monster) field('fxType','卡片种类',type,labels(types,Object.keys(types)));
       if (!r.one) field('fxCount','选择数量（1–10）',count,null,10);
       if (r.monster || !['spell','trap'].includes(type)) {
-        const choices=items=>Object.fromEntries([['','不限'],...items.map(v=>[v,v])]);
         field('fxAttr','属性',slot.fxAttr||'',choices(attributes));
         field('fxRace','种族',slot.fxRace||'',choices(races));
-        field('fxMaxAtk','攻击力上限（可留空）',slot.fxMaxAtk??'',null,99999);
+        field('fxMaxAtk','攻击力上限（可留空）',slot.fxMaxAtk??'',null,99999,0);
       }
       field('fxCode','限定卡密（可留空）',slot.fxCode||'',null,999999999);
       field('fxSet','限定系列码（可留空）',slot.fxSet||'');
     }
     if (r.value) field('fxValue','数值（1–'+r.max+'）',value,null,r.max);
-    const note=document.createElement('small');
-    note.style.gridColumn='1 / -1';
-    note.textContent=hidden?'手卡和卡组只从自己一侧在处理时选择。':'限定种类、系列或卡密时只选场上表侧卡。除外区只选表侧卡。';
-    if (!r.player) panel.append(note);
+    if (!r.player) note(hidden?'手卡和卡组只从自己一侧在处理时选择。':'限定种类、系列或卡密时只选场上表侧卡。除外区只选表侧卡。');
   }
   if (typeof document!=='undefined') install();
-  return {recipes,passives,events,config,text,logic,render};
+  return {recipes,passives,events,config,text,logic,render,tokenCard};
 })();
