@@ -1,4 +1,4 @@
-# 🎮 游戏王 AI 制卡器 v2.7.0
+# 🎮 游戏王 AI 制卡器 v2.8.0
 
 <div align="center">
 
@@ -6,13 +6,13 @@
 
 不用联网也能做卡 · 傻瓜式效果向导（效果配方 + 永续被动 + 触发时点 + 灵摆 + 衍生物 / 指示物 / 超量素材）· 支持 YGOPro/MDPro3
 
-[📖 完整文档](docs/COMPLETE_FEATURES.md) · [🚀 快速开始](#快速开始) · [🎨 效果模块](docs/CURRENT_IMPLEMENTED_EFFECTS.md) · [📝 更新日志](RELEASE_NOTES_v2.7.0.md) · [🐛 问题反馈](https://github.com/Paper-Yuan/yugioh-ai-card-creator/issues)
+[📖 完整文档](docs/COMPLETE_FEATURES.md) · [🚀 快速开始](#快速开始) · [🎨 效果模块](docs/CURRENT_IMPLEMENTED_EFFECTS.md) · [📝 更新日志](RELEASE_NOTES_v2.8.0.md) · [🐛 问题反馈](https://github.com/Paper-Yuan/yugioh-ai-card-creator/issues)
 
 </div>
 
 ---
 
-## ✨ v2.7.0 核心特性
+## ✨ v2.8.0 核心特性
 
 ### 🧩 效果向导大扩充
 - **28 个可自定义效果配方**：破坏 / 返回手卡 / 返回卡组 / 墓地回收 / 送墓 / 除外 / 特殊召唤、控制权、表示形式、攻守与等级变化、抽卡、伤害、回复、堆墓、弃手等；可设 区域、适用方、取对象（发动时）或处理时选择、数量、属性、种族、攻击力上限、卡密、系列码
@@ -32,13 +32,13 @@
 - **字体管理**：18 个字体文件，支持开源/商业字体双模式
 
 ### 🌐 多平台支持
-- **Windows 桌面版**：一键启动 EXE（169 MB）
+- **Windows 桌面版**：Tauri 2 桌面壳（Rust + WebView2，内置 Node sidecar 启动后端），NSIS 安装包
 - **Android 移动版**：触控优化 APK（182 MB），符合 WCAG 2.1 AA 标准
 - **Web 浏览器版**：Chrome/Edge/Firefox/Safari 最新版
 
 > 💡 个人自用制卡工具，非官方产品。遇到问题或有改进想法，欢迎[提 Issue](https://github.com/Paper-Yuan/yugioh-ai-card-creator/issues)。
 
-![Version](https://img.shields.io/badge/version-2.7.0-blue)
+![Version](https://img.shields.io/badge/version-2.8.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-339933)
 

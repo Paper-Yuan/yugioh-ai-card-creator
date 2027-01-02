@@ -1,6 +1,6 @@
 {
   "name": "yugioh-ai-card-creator",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "在电脑或手机上本地运行的游戏王自制卡工具：填信息选效果传卡图，渲染高清卡面，导出 YGOPro/MDPro3 脚本和卡包，可选接入 AI 辅助生成",
   "type": "module",
   "scripts": {
