@@ -1,8 +1,7 @@
 {
   "name": "yugioh-ai-card-creator",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "在电脑或手机上本地运行的游戏王自制卡工具：填信息选效果传卡图，渲染高清卡面，导出 YGOPro/MDPro3 脚本和卡包，可选接入 AI 辅助生成",
-  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx src/index.ts",
@@ -12,11 +11,7 @@
     "web": "tsx src/web/server.ts",
     "web:dev": "tsx watch src/web/server.ts",
     "web:prod": "node dist/web/server.js",
-    "electron": "electron .",
-    "package:win": "npm run build && electron-builder --win --x64",
-    "package:dir": "npm run build && electron-builder --dir",
-    "package:mac": "npm run build && electron-builder --mac",
-    "package:linux": "npm run build && electron-builder --linux",
+    "package:win": "npm run tauri:build",
     "build:mobile": "npm run build && npm run copy:mobile",
     "copy:mobile": "mkdir -p dist/web/public && cp -r src/web/public/* dist/web/public/",
     "cap:add:android": "npx cap add android",
@@ -28,7 +23,10 @@
     "security:audit": "node scripts/security-audit.cjs",
     "security:fix": "npm audit fix",
     "security:fix-force": "npm audit fix --force",
-    "test": "echo \"Tests coming soon\" && exit 0"
+    "test": "echo \"Tests coming soon\" && exit 0",
+    "tauri": "tauri",
+    "tauri:dev": "node scripts/prepare-tauri-sidecar.js && tauri dev",
+    "tauri:build": "node scripts/prepare-tauri-sidecar.js && tauri build"
   },
   "keywords": [
     "yugioh",
@@ -36,7 +34,7 @@
     "ai",
     "generator",
     "script-editor",
-    "electron",
+    "tauri",
     "capacitor"
   ],
   "author": "",
@@ -60,61 +58,13 @@
     "@capacitor/android": "^5.5.1",
     "@capacitor/cli": "^5.5.1",
     "@capacitor/core": "^5.5.1",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/archiver": "^6.0.2",
     "@types/express": "^4.17.21",
     "@types/multer": "^1.4.11",
     "@types/node": "^20.12.7",
     "@types/sql.js": "^1.4.9",
-    "electron": "^28.0.0",
-    "electron-builder": "^24.9.1",
     "tsx": "^4.7.2",
     "typescript": "^5.4.5"
-  },
-  "build": {
-    "appId": "com.yugioh.cardcreator",
-    "productName": "游戏王AI制卡器",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "node_modules/**/*",
-      "package.json"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "dir",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.ico",
-      "signAndEditExecutable": false
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "游戏王AI制卡器",
-      "perMachine": false,
-      "allowElevation": true
-    },
-    "mac": {
-      "target": "dmg",
-      "icon": "assets/icon.icns",
-      "category": "public.app-category.utilities"
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "icon": "assets/icon.png",
-      "category": "Utility"
-    }
   }
 }
