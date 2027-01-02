@@ -126,13 +126,17 @@ npm run web
 
 打开 http://localhost:3000
 
-### 桌面版（Electron）
+### 桌面版（Tauri 2 / Windows）
+
+需要 Node.js 18+、Rust 工具链与 VS Build Tools。首次构建会自动把当前 Node 复制为 sidecar（```src-tauri/binaries/node-x86_64-pc-windows-msvc.exe```）。
 
 ```bash
 npm install
-npm run build
-npm run package:win     # 产物在 release/
+npm run tauri:dev       # 开发调试（自动构建前端并打开 Tauri 窗口）
+npm run tauri:build     # 打包 Windows 安装包（NSIS），产物在 src-tauri/target/release/bundle/
 ```
+
+打包前会自动执行 ```npm run build``` 产出 ```dist/```，并把 ```dist/web```、```node_modules```、```package.json``` 作为资源一起分发；Express 后端由随包附带的 Node sidecar 启动，退出时与主进程一同结束。
 
 ### Android 版（Capacitor）
 
@@ -149,7 +153,9 @@ npx cap open android
 | `npm run web` | 启动 Web 服务（开发） |
 | `npm run web:dev` | 启动并监听文件变化 |
 | `npm run build` | TypeScript 编译 + 复制前端资源到 `dist/` |
-| `npm run package:win` | 打包 Windows 桌面应用 |
+| `npm run tauri:dev` | 以 Tauri 桌面窗口启动（开发） |
+| `npm run tauri:build` | 打包 Windows 桌面应用（Tauri + NSIS） |
+| `npm run package:win` | 等同 `npm run tauri:build` |
 | `npm run build:mobile` | 构建移动端资源 |
 
 ---
@@ -161,7 +167,7 @@ npx cap open android
 - **脚本组装**：Handlebars 模板
 - **数据库**：`sql.js`（读写 CDB）
 - **打包**：archiver / jszip
-- **桌面 / 移动**：Electron、Capacitor（Android）
+- **桌面 / 移动**：Tauri 2（Windows，Node sidecar + WebView2）、Capacitor（Android）
 
 ## 项目结构
 
@@ -180,7 +186,7 @@ yugioh-ai-card-creator/
 │   ├── cdb-manager.ts             # CDB 读写
 │   ├── ai-generator.ts            # AI 生成
 │   └── desktop/                   # C# 启动器 / 安装向导
-├── electron/                      # Electron 主进程
+├── src-tauri/                     # Tauri 2 桌面壳（Rust 主进程 + sidecar 启动后端）
 ├── scripts/                       # 资源下载 / 提取 / 打包脚本
 │   ├── mine-rule-texts.js         # 扫描 YGOPro 全量卡脚本，统计效果外文本机制
 │   └── split-corpus-by-type.js    # 依 cards.cdb 将卡脚本切分为怪兽/魔法/陷阱

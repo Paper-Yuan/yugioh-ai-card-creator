@@ -3569,6 +3569,7 @@ async function requestAppExit() {
   const title = document.getElementById('exitModalTitle');
   const msg = document.getElementById('exitModalMsg');
   const saveBtn = document.getElementById('exitSaveAndQuitBtn');
+  const minimizeBtn = document.getElementById('exitMinimizeBtn');
 
   if (status.hasUnsaved) {
     if (title) title.innerHTML = '⚠️ 未保存修改提示';
@@ -3576,12 +3577,14 @@ async function requestAppExit() {
       msg.innerHTML = `检测到当前卡片【<strong style="color:#f85149;">${escapeHtml(status.cardName)}</strong>】有尚未保存的修改！<br><br>直接退出将丢失本次编辑的内容。您希望保存后再退出，还是直接放弃修改退出？`;
     }
     if (saveBtn) saveBtn.style.display = 'inline-flex';
+    if (minimizeBtn) minimizeBtn.style.display = 'none';
   } else {
     if (title) title.innerHTML = '🚪 退出程序确认';
     if (msg) {
       msg.innerHTML = '确定要关闭并退出游戏王AI制卡器吗？<br><br><span style="color:#8b949e;">退出后将完全关闭客户端并杀死后台服务与桌面进程，释放系统资源。</span>';
     }
     if (saveBtn) saveBtn.style.display = 'none';
+    if (minimizeBtn) minimizeBtn.style.display = window.__isTauriDesktop ? 'inline-flex' : 'none';
   }
 
   if (modal) modal.style.display = 'flex';
@@ -3625,6 +3628,14 @@ async function confirmExitApp(shouldSave) {
   }, 250);
 }
 
+function minimizeAppWindow() {
+  closeExitModal();
+  if (window.electronAPI && typeof window.electronAPI.minimize === 'function') {
+    window.electronAPI.minimize();
+  }
+}
+
+window.minimizeAppWindow = minimizeAppWindow;
 window.requestAppExit = requestAppExit;
 window.closeExitModal = closeExitModal;
 window.confirmExitApp = confirmExitApp;

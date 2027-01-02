@@ -2141,6 +2141,7 @@
         <button type="button" id="exitSaveAndQuitBtn" class="btn btn-primary" onclick="confirmExitApp(true)" style="display: none; padding: 8px 16px; background: #238636; border-color: #2ea043; color: #fff;">
           💾 保存并退出
         </button>
+        <button type="button" id="exitMinimizeBtn" class="btn btn-secondary" onclick="minimizeAppWindow()" style="display: none; padding: 8px 16px;">最小化窗口</button>
         <button type="button" id="exitDirectQuitBtn" class="btn btn-danger" onclick="confirmExitApp(false)" style="padding: 8px 16px; background: #da3633; border-color: #f85149; color: #fff;">
           🚪 确定退出
         </button>
@@ -2180,6 +2181,7 @@
   <script src="./js/furigana-service.js"></script>
   <script src="./js/mobile-ui.js"></script>
   <script src="./js/mobile-enhancements.js"></script>
+  <script src="./js/tauri-bridge.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>
